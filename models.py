@@ -1164,6 +1164,15 @@ def prune_missing_albums(run_id):
     return cur.rowcount
 
 
+def remove_missing_album(album_id):
+    conn = db.get_db()
+    conn.execute(
+        "DELETE FROM missing_albums_cache WHERE album_id = ?",
+        (int(album_id),),
+    )
+    conn.commit()
+
+
 def get_cached_missing_albums():
     """Return all cached missing albums, sorted by release date desc."""
     conn = db.get_db()
