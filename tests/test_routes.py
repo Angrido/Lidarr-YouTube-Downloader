@@ -4413,3 +4413,63 @@ class TestHostAllowList:
             headers={"Origin": base, "X-Forwarded-Host": "attacker.example:5005"},
         )
         assert resp.status_code == 400
+
+
+class TestThumbnailProxy:
+    class _Resp:
+        def __init__(self, status=200, content_type="image/jpeg", location=None):
+            self.status_code = status
+            self.headers = {"Content-Type": content_type}
+            if location:
+                self.headers["Location"] = location
+            self.is_redirect = location is not None
+            self.content = b"img"
+
+        def close(self):
+            pass
+
+    def _patch(self, monkeypatch, responses):
+        import requests
+
+        fetched = []
+
+        def fake_get(url, **kwargs):
+            fetched.append(url)
+            return responses.pop(0)
+
+        monkeypatch.setattr(requests, "get", fake_get)
+        return fetched
+
+    def test_serves_an_image(self, client, monkeypatch):
+        self._patch(monkeypatch, [self._Resp()])
+        resp = client.get("/api/thumbnail?url=https://i.ytimg.com/vi/x/hq.jpg")
+        assert resp.status_code == 200
+        assert resp.headers["Content-Type"] == "image/jpeg"
+        assert resp.headers["X-Content-Type-Options"] == "nosniff"
+
+    def test_refuses_html_from_an_allowed_host(self, client, monkeypatch):
+        self._patch(monkeypatch, [self._Resp(content_type="text/html")])
+        resp = client.get(
+            "/api/thumbnail?url=https://script.googleusercontent.com/macros/x",
+        )
+        assert resp.status_code == 502
+        assert b"<" not in resp.data
+
+    def test_follows_redirects_only_to_allowed_hosts(self, client, monkeypatch):
+        fetched = self._patch(monkeypatch, [
+            self._Resp(status=302, location="https://yt3.googleusercontent.com/a"),
+            self._Resp(),
+        ])
+        resp = client.get("/api/thumbnail?url=https://yt3.ggpht.com/a")
+        assert resp.status_code == 200
+        assert fetched == [
+            "https://yt3.ggpht.com/a", "https://yt3.googleusercontent.com/a",
+        ]
+
+    def test_redirect_to_another_host_is_not_fetched(self, client, monkeypatch):
+        fetched = self._patch(monkeypatch, [
+            self._Resp(status=302, location="http://192.168.1.1/admin"),
+        ])
+        resp = client.get("/api/thumbnail?url=https://www.youtube.com/redirect")
+        assert resp.status_code == 400
+        assert fetched == ["https://www.youtube.com/redirect"]

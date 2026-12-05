@@ -2102,6 +2102,9 @@ def _sanitize_stream_url(stream_url):
     )
 
 
+_THUMBNAIL_MAX_REDIRECTS = 3
+
+
 @app.route("/api/thumbnail")
 def api_thumbnail_proxy():
     """Proxy a thumbnail image through the server to avoid CORS/hotlink issues."""
@@ -2113,33 +2116,42 @@ def api_thumbnail_proxy():
     if not _is_safe_stream_url(url):
         return _text_error("Invalid thumbnail URL", 400)
     try:
-        resp = http_requests.get(
-            url,
-            timeout=10,
-            stream=True,
-            headers={
-                "User-Agent": (
-                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-                    "AppleWebKit/537.36 (KHTML, like Gecko) "
-                    "Chrome/120.0.0.0 Safari/537.36"
-                ),
-                "Referer": "https://music.youtube.com/",
-                "Accept": "image/webp,image/apng,image/*,*/*;q=0.8",
-            },
-        )
-        if resp.status_code != 200:
+        for _ in range(_THUMBNAIL_MAX_REDIRECTS + 1):
+            resp = http_requests.get(
+                url,
+                timeout=10,
+                stream=True,
+                allow_redirects=False,
+                headers={
+                    "User-Agent": (
+                        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                        "AppleWebKit/537.36 (KHTML, like Gecko) "
+                        "Chrome/120.0.0.0 Safari/537.36"
+                    ),
+                    "Referer": "https://music.youtube.com/",
+                    "Accept": "image/webp,image/apng,image/*,*/*;q=0.8",
+                },
+            )
+            if not resp.is_redirect:
+                break
+            url = urllib.parse.urljoin(url, resp.headers.get("Location", ""))
+            resp.close()
+            if not _is_safe_stream_url(url):
+                return _text_error("Invalid thumbnail URL", 400)
+        content_type = resp.headers.get("Content-Type", "image/jpeg")
+        if resp.status_code != 200 or not content_type.startswith("image/"):
             logger.debug(
-                "Thumbnail proxy upstream %d for %s",
-                resp.status_code, url[:120],
+                "Thumbnail proxy upstream %d (%s) for %s",
+                resp.status_code, content_type[:40], url[:120],
             )
             return _text_error("Failed to fetch thumbnail", 502)
-        content_type = resp.headers.get("Content-Type", "image/jpeg")
         return Response(
             resp.content,
             status=200,
             headers={
                 "Content-Type": content_type,
                 "Cache-Control": "public, max-age=86400",
+                "X-Content-Type-Options": "nosniff",
             },
         )
     except Exception as e:
