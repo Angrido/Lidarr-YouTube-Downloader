@@ -1,3 +1,4 @@
+import hashlib
 import hmac
 import logging
 import os
@@ -112,8 +113,24 @@ def _api_key_ok(cfg):
     return bool(supplied and expected) and hmac.compare_digest(supplied, expected)
 
 
-def _session_ok(settings):
-    return bool(session.get("user")) and session.get("user") == settings["username"]
+def _credentials_tag(cfg=None):
+    env = _env_credentials()
+    secret = env[1] if env else (cfg or load_config()).get("auth_password_hash") or ""
+    return hashlib.sha256(secret.encode()).hexdigest()[:16]
+
+
+def _start_session(username, cfg=None):
+    session.clear()
+    session["user"] = username
+    session["creds"] = _credentials_tag(cfg)
+
+
+def _session_ok(settings, cfg=None):
+    return (
+        bool(session.get("user"))
+        and session.get("user") == settings["username"]
+        and session.get("creds") == _credentials_tag(cfg)
+    )
 
 
 def _is_public(path):
@@ -142,7 +159,7 @@ def require_login():
     settings = auth_settings(cfg)
     if not settings["enabled"]:
         return None
-    if _session_ok(settings) or _api_key_ok(cfg):
+    if _session_ok(settings, cfg) or _api_key_ok(cfg):
         return None
     if _wants_html():
         nxt = request.full_path if request.query_string else request.path
@@ -199,8 +216,7 @@ def api_login():
         return jsonify({
             "success": False, "message": "Wrong username or password",
         }), 401
-    session.clear()
-    session["user"] = settings["username"]
+    _start_session(settings["username"])
     session.permanent = data.get("remember", True) is not False
     return jsonify({
         "success": True, "next": _safe_next(_str_field(data, "next") or ""),
@@ -220,7 +236,7 @@ def api_auth_status():
     settings = auth_settings(cfg)
     return jsonify({
         **settings,
-        "logged_in": _session_ok(settings),
+        "logged_in": _session_ok(settings, cfg),
         "api_key": cfg.get("auth_api_key") or "",
     })
 
@@ -265,8 +281,7 @@ def api_auth_setup():
             cfg["auth_api_key"] = secrets.token_hex(16)
 
     update_config(mutate)
-    session.clear()
-    session["user"] = username
+    _start_session(username)
     session.permanent = True
     logger.info("Login enabled for '%s'", username)
     return jsonify({"success": True})

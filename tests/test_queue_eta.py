@@ -269,6 +269,11 @@ class TestState:
         monkeypatch.setattr(queue_eta.vpn, "rotating", lambda: True)
         assert queue_eta.estimate(NOW, cfg={})["state"] == "vpn_rotating"
 
+    def test_a_block_waiting_for_its_rotation_holds_the_queue(self, monkeypatch):
+        self.busy_queue()
+        monkeypatch.setattr(queue_eta.vpn, "block_pending", lambda cfg=None: True)
+        assert queue_eta.estimate(NOW, cfg={})["state"] == "vpn_rotating"
+
     def test_restart_pending(self):
         self.busy_queue()
         out = queue_eta.estimate(NOW, cfg={"queue_paused": True}, restarting=True)

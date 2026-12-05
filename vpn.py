@@ -353,18 +353,16 @@ def _record(result, reason, started):
             "seconds": round(time.time() - started, 1),
         }
         _state["last_attempt"] = time.time()
+        same_ip = bool(
+            result.get("old_ip") and result.get("old_ip") == result.get("new_ip")
+        )
         if result["success"]:
             # A failed attempt keeps the triggers: after the cooldown the
             # next idle moment tries again instead of forgetting the block.
             _state["albums_since_rotation"] = 0
+        if result["success"] and not same_ip:
             _state["failed_rotations"] = 0
-            # A restart that came back on the very same address did not
-            # answer the block: it stays pending for the next attempt.
-            same_ip = bool(
-                result.get("old_ip") and result.get("old_ip") == result.get("new_ip")
-            )
-            if not same_ip:
-                _state["block_seen"] = False
+            _state["block_seen"] = False
         else:
             _state["failed_rotations"] += 1
     return result

@@ -81,7 +81,7 @@
         } else {
             out.headline = (eta.high == null ? "At least " + left.replace("at least ", "")
                                              : "About " + left) + " left";
-            out.short = "≈ " + left + " left";
+            out.short = (eta.high == null ? "" : "≈ ") + left + " left";
         }
 
         var parts = [fmt(q.albums) + " album" + (q.albums === 1 ? "" : "s"),

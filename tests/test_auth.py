@@ -170,6 +170,15 @@ class TestLoginFlow:
         assert saved["auth_password_hash"] == before
         assert client.get("/api/stats").status_code == 200
 
+    def test_password_change_signs_out_other_sessions(self, client):
+        _enable(client)
+        other = _fresh(client)
+        other.post("/api/auth/login", json={"username": "lucio", "password": "secret-pass"})
+        assert other.get("/api/stats").status_code == 200
+        _enable(client, password="a-new-password")
+        assert client.get("/api/stats").status_code == 200
+        assert other.get("/api/stats").status_code == 401
+
     def test_disable(self, client):
         _enable(client)
         assert client.post("/api/auth/disable").status_code == 200
