@@ -187,7 +187,7 @@ def _held(cfg, restarting):
     return {
         "paused": bool(cfg.get("queue_paused")),
         "restarting": bool(restarting),
-        "vpn_rotating": vpn.rotating(),
+        "vpn_rotating": vpn.rotating() or vpn.block_pending(cfg),
     }
 
 

@@ -52,6 +52,7 @@ const tests = {
   "no upper end headline"() {
     const d = describe(data({ eta: { seconds: 30 * DAY, low: 21 * DAY, high: null } }), OPTS);
     assert.strictEqual(d.headline, "At least 21 days left");
+    assert.strictEqual(d.short, "at least 21 days left");
   },
   "an empty queue shows nothing"() {
     assert.strictEqual(describe(data({ state: "empty" }), OPTS), null);
