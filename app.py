@@ -2186,7 +2186,11 @@ def _startup_ytdlp_update():
         logger.info("Restart deferred until the current download finishes")
         while any_download_active():
             time.sleep(5)
-    _exec_restart()
+    try:
+        _exec_restart()
+    except OSError:
+        logger.exception("Restart after the yt-dlp update failed")
+        restart_pending.clear()
 
 
 if __name__ == "__main__":

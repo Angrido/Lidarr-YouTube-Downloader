@@ -35,7 +35,8 @@ stopped) feed `vpn.due_reason()` (`vpn_rotate_on_block`,
 (300 s; a block waits only `BLOCK_ROTATE_COOLDOWN`, 60 s: the address is
 useless meanwhile), failures included; the triggers reset only after a
 successful rotation, and a block also survives a restart that came back on
-the very same IP).
+the very same IP, which counts as a failed rotation for the hold below:
+a single-server VPN would otherwise hold the queue forever, issue #129).
 `_dispatch_next_from_queue()` rotates only when nothing is downloading, and
 while a rotation is due but downloads are still active it starts nothing new,
 so the running albums drain and the rotation is not postponed forever by a

@@ -754,7 +754,17 @@ class TestBlockPending:
             vpn._result(True, old_ip="1.2.3.4", new_ip="1.2.3.4"), "x", 0.0,
         )
         assert vpn._state["block_seen"] is True
-        assert vpn._state["failed_rotations"] == 0
+        assert vpn._state["failed_rotations"] == 1
+
+    def test_restarts_that_keep_the_same_ip_release_the_queue(self):
+        _set(gluetun_control_url="http://gluetun:8000")
+        vpn.note_block(self.BLOCK)
+        for _ in range(vpn.MAX_HOLD_FAILURES):
+            assert vpn.block_pending() is True
+            vpn._record(
+                vpn._result(True, old_ip="1.2.3.4", new_ip="1.2.3.4"), "x", 0.0,
+            )
+        assert vpn.block_pending() is False
 
     def test_an_unknown_ip_is_taken_as_a_new_one(self):
         _set(gluetun_control_url="http://gluetun:8000")

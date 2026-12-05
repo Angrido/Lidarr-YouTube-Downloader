@@ -4320,6 +4320,16 @@ class TestStartupYtdlpUpdate:
         assert ("active", True) in calls
         assert app_module.restart_pending.is_set()
 
+    def test_failed_restart_releases_the_queue(self, monkeypatch):
+        app_module, calls = self._patch(monkeypatch)
+
+        def broken_exec():
+            raise OSError("exec format error")
+
+        monkeypatch.setattr(app_module, "_exec_restart", broken_exec)
+        app_module._startup_ytdlp_update()
+        assert not app_module.restart_pending.is_set()
+
     def test_failed_update_does_not_restart(self, monkeypatch):
         app_module, calls = self._patch(monkeypatch, pip_error="pip exploded")
         app_module._startup_ytdlp_update()
