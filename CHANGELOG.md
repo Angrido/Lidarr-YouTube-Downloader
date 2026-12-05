@@ -117,6 +117,19 @@
   Explore / Check / Sync buttons fit on one row.
 
 ### Fixed
+- **The queue no longer stops until a restart when the VPN keeps its IP**
+  (issue #129): after YouTube blocked a request the queue waited for a new
+  IP, and a VPN that came back on the same address kept it waiting
+  forever. Three such restarts in a row now count as a failed rotation and
+  the queue carries on; while it waits, Downloads and the Library say
+  *VPN restarting* instead of looking stuck. A failed restart after the
+  yt-dlp update no longer leaves the queue held either.
+- **Thumbnail proxy serves images only**: `/api/thumbnail` could be made to
+  serve a web page from a Google host on the app's own address, and to
+  follow a redirect anywhere.
+- **Changing the login password signs out every other session** (they
+  stayed valid for 30 days). Everyone signs in again once after updating.
+- The Queue tile no longer reads "≈ at least 3 days left".
 - **Scheduler runs and Lidarr indexer searches no longer scan the download
   history**: the two "albums done recently" lookups are pinned to the
   timestamp index (they scanned a whole index, ≈ 100 ms on 60 000 rows), the same fix as
