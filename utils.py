@@ -3,7 +3,10 @@
 import logging
 import os
 import re
+import sys
+import threading
 import time
+import traceback
 import urllib.parse
 
 from flask import request
@@ -443,3 +446,12 @@ def _cleanup_temp_files(temp_file):
                 os.remove(tmp)
             except OSError as rm_err:
                 logger.debug("Failed to remove temp file %s: %s", tmp, rm_err)
+
+
+def thread_stacks():
+    names = {t.ident: t.name for t in threading.enumerate()}
+    return "\n".join(
+        f"Thread {names.get(ident, ident)}:\n"
+        + "".join(traceback.format_stack(frame))
+        for ident, frame in sys._current_frames().items()
+    )

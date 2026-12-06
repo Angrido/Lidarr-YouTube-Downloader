@@ -69,6 +69,7 @@ ALLOWED_CONFIG_KEYS = {
     "playlist_to_library", "queue_paused",
     "vpn_proxy_url", "gluetun_control_url", "gluetun_api_key",
     "vpn_rotate_every_albums", "vpn_rotate_on_block",
+    "stall_timeout_minutes",
     "search_artist_source",
     "save_lyrics", "apply_replaygain",
     "explore_country", "explore_language",
@@ -276,6 +277,16 @@ def _parse_vpn_rotate_every(value):
     return number
 
 
+STALL_TIMEOUT_MAX = 1440
+
+
+def _parse_stall_timeout(value):
+    number = _parse_int(value)
+    if not 0 <= number <= STALL_TIMEOUT_MAX:
+        raise ValueError(f"expected 0 to {STALL_TIMEOUT_MAX}")
+    return number
+
+
 def _parse_int(value):
     if isinstance(value, bool):
         raise ValueError(f"expected an integer, got {value!r}")
@@ -365,6 +376,8 @@ def coerce_config_value(key, value):
             return _parse_gluetun_api_key(value)
         if key == "vpn_rotate_every_albums":
             return _parse_vpn_rotate_every(value)
+        if key == "stall_timeout_minutes":
+            return _parse_stall_timeout(value)
         if key == "ui_accent":
             return _parse_ui_accent(value)
         if key == "ui_aura_mode":
@@ -484,6 +497,7 @@ def _env_config():
         "gluetun_api_key": os.getenv("GLUETUN_API_KEY", ""),
         "vpn_rotate_every_albums": 0,
         "vpn_rotate_on_block": True,
+        "stall_timeout_minutes": _env_int("STALL_TIMEOUT_MINUTES", 30),
         "audio_normalize": _env_bool("AUDIO_NORMALIZE", False),
         # Write a synced .lrc lyrics sidecar (fetched from LRCLIB) next to
         # each downloaded track.

@@ -865,6 +865,9 @@
                                 {% call inline_row('maxTrackRetries', 'Max retries per track', 'Give up on a track for good after this many consecutive failures. Set to 0 to never give up (just keep backing off). Adding an album to the queue by hand always retries everything immediately.', 'ban', 'danger', err=true) %}
                                 <span class="num-field"><input type="number" class="ui-input ui-input-num" id="maxTrackRetries" value="0" min="0" step="1" inputmode="numeric" aria-describedby="maxTrackRetries-desc"><span class="num-unit" aria-hidden="true"></span></span>
                                 {% endcall %}
+                                {% call inline_row('stallTimeoutMinutes', 'Stop a stuck album after', 'An album that makes no progress for this long is stopped and logged; if it is still stuck 5 minutes later the app restarts so the queue goes on. Set to 0 to turn this off.', 'clock', 'danger', err=true) %}
+                                <span class="num-field"><input type="number" class="ui-input ui-input-num" id="stallTimeoutMinutes" value="30" min="0" max="1440" step="1" inputmode="numeric" aria-describedby="stallTimeoutMinutes-desc"><span class="num-unit" aria-hidden="true">min</span></span>
+                                {% endcall %}
                             </div>
                         </div>
                         <div class="settings-group">
@@ -1621,6 +1624,7 @@ SABnzbd client   → URL Base:  /api/sabnzbd/</pre>
             setSwitch('trackRetryBackoffBtn', conf.track_retry_backoff !== false);
             setSwitch('syncPartialAlbumsBtn', conf.sync_partial_albums === true);
             $('maxTrackRetries').value = conf.max_track_retries != null ? conf.max_track_retries : 0;
+            $('stallTimeoutMinutes').value = conf.stall_timeout_minutes != null ? conf.stall_timeout_minutes : 30;
             $('dedupeMode').value = conf.dedupe_mode || 'log';
             $('dedupeSameAlbum').value = conf.dedupe_same_album || 'skip';
             setSwitch('dedupeCrossAlbumBtn', conf.dedupe_cross_album !== false);
@@ -1636,6 +1640,7 @@ SABnzbd client   → URL Base:  /api/sabnzbd/</pre>
                 track_retry_backoff: $('trackRetryBackoffBtn').checked,
                 sync_partial_albums: $('syncPartialAlbumsBtn').checked,
                 max_track_retries: parseInt($('maxTrackRetries').value, 10) || 0,
+                stall_timeout_minutes: parseInt($('stallTimeoutMinutes').value, 10) || 0,
                 dedupe_mode: $('dedupeMode').value || 'log',
                 dedupe_same_album: $('dedupeSameAlbum').value || 'skip',
                 dedupe_cross_album: $('dedupeCrossAlbumBtn').checked,
@@ -1753,6 +1758,7 @@ SABnzbd client   → URL Base:  /api/sabnzbd/</pre>
             schedulerMaxAlbums: (v) => checkInt(v, 0, null),
             schedulerRetryAfterHours: (v) => checkNum(v, 0, null),
             maxTrackRetries: (v) => checkInt(v, 0, null),
+            stallTimeoutMinutes: (v) => checkInt(v, 0, 1440),
             ytSleepRequests: (v) => checkInt(v, 0, 300),
             ytSleepInterval: (v) => checkInt(v, 0, 300),
             ytMaxSleepInterval: (v) => checkInt(v, 0, 300)

@@ -495,6 +495,8 @@ def test_file_bool_strings_coerced(temp_config):
     ("forbidden_words", ["a"], ["a"]),
     ("audio_format", "m4a", "m4a"),
     ("audio_format", " Opus ", "opus"),
+    ("stall_timeout_minutes", "45", 45),
+    ("stall_timeout_minutes", 0, 0),
 ])
 def test_coerce_config_value_valid(key, raw, expected):
     assert config.coerce_config_value(key, raw) == expected
@@ -519,6 +521,8 @@ def test_coerce_config_value_valid(key, raw, expected):
     ("audio_format", "wav"),
     ("audio_format", ""),
     ("audio_format", None),
+    ("stall_timeout_minutes", -1),
+    ("stall_timeout_minutes", 1441),
 ])
 def test_coerce_config_value_invalid(key, raw):
     with pytest.raises(ValueError):

@@ -67,6 +67,7 @@ from processing import (
     skip_track,
     stop_download,
 )
+import processing
 import scheduler
 from scheduler import run_scheduler, setup_scheduler
 import explore_routes
@@ -89,6 +90,7 @@ from utils import (
     parse_allowed_hosts,
     rate_limit_store,
     sanitize_filename,
+    thread_stacks,
 )
 import vpn
 import youtube_import
@@ -1688,6 +1690,19 @@ def api_stats():
     )
 
 
+@app.route("/api/debug/threads")
+def api_debug_threads():
+    stalls = processing.stalled_downloads()
+    header = "".join(
+        f"Album {s['album_id']}: no progress for {s['idle_seconds']} s"
+        f"{' (stopping)' if s['stopping'] else ''}\n"
+        for s in stalls
+    )
+    return Response(
+        header + "\n" + thread_stacks(), mimetype="text/plain",
+    )
+
+
 @app.route("/api/queue/eta")
 def api_queue_eta():
     """Time left on the queue: tracks waiting, measured pace, an interval."""
@@ -2212,6 +2227,7 @@ if __name__ == "__main__":
         DOWNLOAD_DIR if DOWNLOAD_DIR else "Not set (check DOWNLOAD_PATH env)",
     )
     db.init_db()
+    processing.restart_process = _exec_restart
     models.reset_downloading_to_queued()
     download_client.restore_jobs()
     preload_ytdlp_plugins_quietly()

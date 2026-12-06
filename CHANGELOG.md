@@ -3,6 +3,17 @@
 ## 2.0.2
 
 ### Added
+- **Stuck albums no longer stop the queue** (issue #129). An album that
+  makes no progress for `stall_timeout_minutes` (Settings › Automation ›
+  *Stop a stuck album after*, 30 min by default, 0 turns it off) is stopped,
+  logged as an album error and notified, with every thread's stack in the
+  console log. If it is still stuck 5 minutes later (a thread blocked
+  inside a network read or ffmpeg cannot be interrupted) the album leaves
+  the queue and the app restarts itself, so the next album starts instead of
+  the queue waiting for a manual restart.
+- `GET /api/debug/threads` (behind the login, when enabled) shows the
+  stack of every thread and any album the watchdog is watching, to attach
+  to a bug report.
 - **No more downloading the same track twice** (issue #112). 7 % of the successes in a
   real database (4 112 of 58 344, ≈ 41 GB) were a recording the app already
   had: box releases that list the album on every medium (*Appetite for
@@ -100,6 +111,10 @@
   or off starts a sync right away.
 
 ### Changed
+- **Lighter queue dispatcher** — while an album is downloading and Lidarr
+  has no grab waiting, the dispatcher no longer reads the whole queue every
+  2 seconds (8 600 rows on a large install, for nothing); when it does read
+  it, only the queued rows' id and *force* flag are loaded.
 - **Smoother motion** — moving between pages cross-fades the content while
   the sidebar and tab bar stay still, cards and shelves rise in gently as
   you scroll, and Explore shelves, album tracklists and the Insights tiles

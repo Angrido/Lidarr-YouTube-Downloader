@@ -1007,6 +1007,15 @@ def get_queue():
     return [dict(row) for row in rows]
 
 
+def get_queued_entries():
+    rows = db.get_db().execute(
+        "SELECT album_id, force FROM download_queue WHERE status = ?"
+        " ORDER BY position",
+        (QUEUE_STATUS_QUEUED,),
+    ).fetchall()
+    return [(row["album_id"], bool(row["force"])) for row in rows]
+
+
 def queue_fingerprint():
     """Cheap summary of download_queue: changes whenever the queue's rows change."""
     row = db.get_db().execute(

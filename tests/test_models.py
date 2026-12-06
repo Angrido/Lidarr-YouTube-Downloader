@@ -462,6 +462,14 @@ def test_enqueue_and_get_queue():
     assert queue[1]["album_id"] == 20
 
 
+def test_get_queued_entries_skips_downloading_rows():
+    models.enqueue_album(10)
+    models.enqueue_album(20, force=True)
+    models.enqueue_album(30)
+    models.set_queue_status(10, models.QUEUE_STATUS_DOWNLOADING)
+    assert models.get_queued_entries() == [(20, True), (30, False)]
+
+
 def test_enqueue_front_goes_to_the_head():
     models.enqueue_album(10)
     models.enqueue_album(20)

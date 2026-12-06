@@ -287,6 +287,14 @@ class TestStatsRoute:
         assert data["in_queue"] == 2
 
 
+class TestDebugThreadsRoute:
+    def test_lists_thread_stacks(self, client):
+        resp = client.get("/api/debug/threads")
+        assert resp.status_code == 200
+        assert resp.mimetype == "text/plain"
+        assert "Thread MainThread" in resp.get_data(as_text=True)
+
+
 class TestQueueRoutes:
     def test_get_empty_queue(self, client):
         with patch("app.lidarr_request", return_value={"error": "not found"}):
