@@ -1181,7 +1181,7 @@ def _update_ytdlp(latest=None):
     latest = latest or _get_ytdlp_pypi_version()
     if not latest:
         return None, None, "Could not reach PyPI"
-    if latest == old_version:
+    if ytdlp_update.version_key(latest) <= ytdlp_update.version_key(old_version):
         return old_version, old_version, None
     try:
         ytdlp_update.install(latest)
@@ -2230,7 +2230,7 @@ def _startup_ytdlp_update():
     if not latest:
         logger.warning("Could not reach PyPI to check yt-dlp version")
         return
-    if current == latest:
+    if ytdlp_update.version_key(latest) <= ytdlp_update.version_key(current):
         logger.info("yt-dlp %s is up to date", current)
         return
     logger.info("Updating yt-dlp %s -> %s...", current, latest)

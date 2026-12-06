@@ -165,6 +165,12 @@
   Explore / Check / Sync buttons fit on one row.
 
 ### Fixed
+- **Restart loop after a yt-dlp release** (issue #132) — the startup
+  update check compared version strings, so `2026.12.06` (installed) and
+  `2026.12.6` (PyPI) looked different: every boot reinstalled the same
+  version and restarted. Versions are now compared numerically, at startup
+  and on Settings › *Update yt-dlp*, and an older PyPI version is never
+  installed.
 - **The queue no longer stops until a restart when the VPN keeps its IP**
   (issue #129): after YouTube blocked a request the queue waited for a new
   IP, and a VPN that came back on the same address kept it waiting

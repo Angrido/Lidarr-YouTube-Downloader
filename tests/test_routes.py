@@ -4419,6 +4419,24 @@ class TestStartupYtdlpUpdate:
         assert "restart" not in calls
         assert not app_module.restart_pending.is_set()
 
+    def test_zero_padded_installed_version_is_up_to_date(self, monkeypatch):
+        app_module, calls = self._patch(monkeypatch)
+        monkeypatch.setattr(app_module, "get_ytdlp_version", lambda: "2026.12.06")
+        monkeypatch.setattr(app_module, "_get_ytdlp_pypi_version", lambda: "2026.12.6")
+        monkeypatch.setattr(
+            app_module, "_update_ytdlp",
+            lambda latest=None: calls.append("update") or ("2026.12.06", latest, None),
+        )
+        app_module._startup_ytdlp_update()
+        assert "update" not in calls
+        assert "restart" not in calls
+
+    def test_older_pypi_version_does_not_update(self, monkeypatch):
+        app_module, calls = self._patch(monkeypatch)
+        monkeypatch.setattr(app_module, "_get_ytdlp_pypi_version", lambda: "2024.12.31")
+        app_module._startup_ytdlp_update()
+        assert "restart" not in calls
+
 
 class TestSchedulerRunRoutes:
     @pytest.fixture(autouse=True)
