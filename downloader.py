@@ -458,6 +458,9 @@ def _build_common_opts(player_client=None):
         # Without this yt-dlp may pick a 128k stream over a 256k one.
         "format_sort": ["abr", "asr"],
     }
+    rate_limit_kbs = max(0, int(cfg.get("yt_rate_limit_kbs", 0) or 0))
+    if rate_limit_kbs:
+        opts["ratelimit"] = rate_limit_kbs * 1024
     cookiefile = cookiefile_for_ytdlp(
         (cfg.get("yt_cookies_file") or "").strip(),
     )

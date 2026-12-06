@@ -288,3 +288,33 @@ class TestHostIsAllowed:
 def test_video_id_from_url(url, expected):
     from utils import video_id_from_url
     assert video_id_from_url(url) == expected
+
+
+class TestDownloadWindow:
+    @staticmethod
+    def at(hour, minute=0):
+        from datetime import datetime
+        return datetime(2026, 1, 1, hour, minute)
+
+    @pytest.mark.parametrize("cfg", [
+        {},
+        {"download_window_start": "01:00"},
+        {"download_window_start": "01:00", "download_window_end": "01:00"},
+        {"download_window_start": "bad", "download_window_end": "07:00"},
+    ])
+    def test_no_window_never_holds(self, cfg):
+        assert utils.outside_download_window(cfg, self.at(12)) is False
+
+    def test_same_day_window(self):
+        cfg = {"download_window_start": "01:00", "download_window_end": "07:00"}
+        assert utils.outside_download_window(cfg, self.at(0, 59)) is True
+        assert utils.outside_download_window(cfg, self.at(1)) is False
+        assert utils.outside_download_window(cfg, self.at(6, 59)) is False
+        assert utils.outside_download_window(cfg, self.at(7)) is True
+
+    def test_window_past_midnight(self):
+        cfg = {"download_window_start": "23:00", "download_window_end": "06:00"}
+        assert utils.outside_download_window(cfg, self.at(23, 30)) is False
+        assert utils.outside_download_window(cfg, self.at(3)) is False
+        assert utils.outside_download_window(cfg, self.at(6)) is True
+        assert utils.outside_download_window(cfg, self.at(12)) is True

@@ -3,8 +3,12 @@
 import logging
 import os
 import re
+import sys
+import threading
 import time
+import traceback
 import urllib.parse
+from datetime import datetime
 
 from flask import request
 
@@ -443,3 +447,29 @@ def _cleanup_temp_files(temp_file):
                 os.remove(tmp)
             except OSError as rm_err:
                 logger.debug("Failed to remove temp file %s: %s", tmp, rm_err)
+
+
+def thread_stacks():
+    names = {t.ident: t.name for t in threading.enumerate()}
+    return "\n".join(
+        f"Thread {names.get(ident, ident)}:\n"
+        + "".join(traceback.format_stack(frame))
+        for ident, frame in sys._current_frames().items()
+    )
+
+
+def _clock_minutes(clock):
+    match = re.fullmatch(r"([01]\d|2[0-3]):([0-5]\d)", (clock or "").strip())
+    return int(match[1]) * 60 + int(match[2]) if match else None
+
+
+def outside_download_window(cfg, now=None):
+    start = _clock_minutes(cfg.get("download_window_start"))
+    end = _clock_minutes(cfg.get("download_window_end"))
+    if start is None or end is None or start == end:
+        return False
+    now = now or datetime.now()
+    minute = now.hour * 60 + now.minute
+    if start < end:
+        return not start <= minute < end
+    return end <= minute < start

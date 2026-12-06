@@ -67,6 +67,7 @@ from processing import (
     skip_track,
     stop_download,
 )
+import processing
 import scheduler
 from scheduler import run_scheduler, setup_scheduler
 import explore_routes
@@ -89,6 +90,7 @@ from utils import (
     parse_allowed_hosts,
     rate_limit_store,
     sanitize_filename,
+    thread_stacks,
 )
 import vpn
 import youtube_import
@@ -483,11 +485,7 @@ def api_backup_export():
     fd, tmp = tempfile.mkstemp(suffix=".db", dir=db_dir)
     os.close(fd)
     try:
-        dst = sqlite3.connect(tmp)
-        try:
-            db.get_db().backup(dst)
-        finally:
-            dst.close()
+        db.write_backup(tmp)
     except Exception as e:
         logger.error("Backup export failed: %s", e, exc_info=True)
         try:
@@ -881,6 +879,35 @@ def api_missing_albums():
     return jsonify(get_missing_albums())
 
 
+@app.route("/api/albums/excluded")
+def api_excluded_albums():
+    return jsonify(models.get_excluded_albums())
+
+
+@app.route("/api/albums/<int:album_id>/exclude", methods=["POST"])
+def api_exclude_album(album_id):
+    if models.is_album_excluded(album_id):
+        return jsonify({"success": False, "message": "Already excluded"}), 409
+    album = models.get_cached_album(album_id)
+    if not album:
+        return jsonify({"success": False, "message": "Album not found"}), 404
+    with queue_lock:
+        downloading = download_process.get("album_id") == album_id
+    if downloading:
+        return jsonify(
+            {"success": False, "message": "The album is downloading now"}
+        ), 409
+    models.exclude_album(album_id, album["title"], album["artist_name"])
+    return jsonify({"success": True})
+
+
+@app.route("/api/albums/<int:album_id>/include", methods=["POST"])
+def api_include_album(album_id):
+    if not models.include_album(album_id):
+        return jsonify({"success": False, "message": "Not excluded"}), 404
+    return jsonify({"success": True})
+
+
 @app.route("/api/sync/status")
 def api_sync_status():
     state = models.get_sync_state()
@@ -1243,7 +1270,15 @@ def api_download_stop():
         f"stop:{client_ip}", rate_limit_store, window=5, max_requests=3
     ):
         return jsonify({"success": False, "message": "Too many requests"}), 429
-    stop_download()
+    body = request.get_json(silent=True)
+    clear_queue = True
+    if isinstance(body, dict) and "clear_queue" in body:
+        if not isinstance(body["clear_queue"], bool):
+            return jsonify(
+                {"success": False, "message": "clear_queue must be a boolean"}
+            ), 400
+        clear_queue = body["clear_queue"]
+    stop_download(clear_queue=clear_queue)
     return jsonify({"success": True})
 
 
@@ -1685,6 +1720,19 @@ def api_stats():
             "downloaded_today": downloaded_today,
             "queue_paused": bool(load_config().get("queue_paused")),
         }
+    )
+
+
+@app.route("/api/debug/threads")
+def api_debug_threads():
+    stalls = processing.stalled_downloads()
+    header = "".join(
+        f"Album {s['album_id']}: no progress for {s['idle_seconds']} s"
+        f"{' (stopping)' if s['stopping'] else ''}\n"
+        for s in stalls
+    )
+    return Response(
+        header + "\n" + thread_stacks(), mimetype="text/plain",
     )
 
 
@@ -2212,6 +2260,7 @@ if __name__ == "__main__":
         DOWNLOAD_DIR if DOWNLOAD_DIR else "Not set (check DOWNLOAD_PATH env)",
     )
     db.init_db()
+    processing.restart_process = _exec_restart
     models.reset_downloading_to_queued()
     download_client.restore_jobs()
     preload_ytdlp_plugins_quietly()

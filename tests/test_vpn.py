@@ -790,7 +790,7 @@ class TestQueueIntegration:
         def boom():
             raise AssertionError("an album was dispatched during the rotation")
 
-        monkeypatch.setattr(processing.models, "get_queue", boom)
+        monkeypatch.setattr(processing.models, "get_queued_entries", boom)
         processing._dispatch_next_from_queue()
         assert calls == [1]
 
@@ -799,7 +799,7 @@ class TestQueueIntegration:
         monkeypatch.setattr(processing.vpn, "due_reason", lambda cfg=None: "x")
         monkeypatch.setattr(processing.vpn, "rotate_if_due", lambda cfg=None, busy=None: calls.append(1))
         monkeypatch.setattr(processing, "any_download_active", lambda: True)
-        monkeypatch.setattr(processing.models, "get_queue", lambda: [])
+        monkeypatch.setattr(processing.models, "get_queued_entries", lambda: [])
         processing._dispatch_next_from_queue()
         assert calls == []
 
@@ -809,7 +809,7 @@ class TestQueueIntegration:
         monkeypatch.setattr(processing.vpn, "due_reason", lambda cfg=None: "x")
         monkeypatch.setattr(processing.vpn, "rotate_if_due", lambda cfg=None, busy=None: calls.append(1))
         monkeypatch.setattr(processing, "any_download_active", lambda: False)
-        monkeypatch.setattr(processing.models, "get_queue", lambda: [])
+        monkeypatch.setattr(processing.models, "get_queued_entries", lambda: [])
         processing._dispatch_next_from_queue()
         assert calls == [1]
 
@@ -821,7 +821,7 @@ class TestQueueIntegration:
         monkeypatch.setattr(processing.vpn, "rotate_if_due", lambda cfg=None, busy=None: calls.append(1))
         monkeypatch.setattr(processing, "any_download_active", lambda: False)
         looked = []  # an exception would be swallowed by the dispatcher
-        monkeypatch.setattr(processing.models, "get_queue", lambda: looked.append(1) or [])
+        monkeypatch.setattr(processing.models, "get_queued_entries", lambda: looked.append(1) or [])
         processing._dispatch_next_from_queue()
         assert calls == []
         assert looked == []  # the queue was not even read
@@ -830,7 +830,7 @@ class TestQueueIntegration:
         looked = []
         monkeypatch.setattr(processing.vpn, "due_reason", lambda cfg=None: None)
         monkeypatch.setattr(processing.vpn, "block_pending", lambda cfg=None: False)
-        monkeypatch.setattr(processing.models, "get_queue", lambda: looked.append(1) or [])
+        monkeypatch.setattr(processing.models, "get_queued_entries", lambda: looked.append(1) or [])
         processing._dispatch_next_from_queue()
         assert looked == [1]
 
@@ -839,7 +839,7 @@ class TestQueueIntegration:
         monkeypatch.setattr(processing.vpn, "due_reason", lambda cfg=None: None)
         monkeypatch.setattr(processing.vpn, "rotate_if_due", lambda cfg=None, busy=None: calls.append(1))
         monkeypatch.setattr(processing, "any_download_active", lambda: False)
-        monkeypatch.setattr(processing.models, "get_queue", lambda: [])
+        monkeypatch.setattr(processing.models, "get_queued_entries", lambda: [])
         processing._dispatch_next_from_queue()
         assert calls == []
 
@@ -863,7 +863,7 @@ class TestQueueIntegration:
         def boom():
             raise AssertionError("a new album was started while a rotation is due")
 
-        monkeypatch.setattr(processing.models, "get_queue", boom)
+        monkeypatch.setattr(processing.models, "get_queued_entries", boom)
         processing._dispatch_next_from_queue()
         assert calls == []
 
@@ -912,7 +912,7 @@ class TestInlineDownload:
             processing.vpn, "rotate_if_due",
             lambda cfg=None, busy=None: seen.update(busy=busy),
         )
-        monkeypatch.setattr(processing.models, "get_queue", lambda: [])
+        monkeypatch.setattr(processing.models, "get_queued_entries", lambda: [])
         processing._dispatch_next_from_queue()
         assert seen["busy"] is processing.any_download_active
 
@@ -924,7 +924,7 @@ class TestInlineDownload:
             processing.vpn, "rotate_if_due",
             lambda cfg=None, busy=None: calls.append(1),
         )
-        monkeypatch.setattr(processing.models, "get_queue", lambda: [])
+        monkeypatch.setattr(processing.models, "get_queued_entries", lambda: [])
         with processing.inline_download():
             processing._dispatch_next_from_queue()
         assert calls == []

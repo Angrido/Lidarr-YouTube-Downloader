@@ -493,6 +493,16 @@ def get_failed_tracks_for_retry(album_id):
     }
 
 
+def count_track_attempts_since(since):
+    row = db.get_db().execute(
+        "SELECT COALESCE(SUM(success = 1), 0), COALESCE(SUM(success = 0), 0)"
+        " FROM track_downloads INDEXED BY idx_track_dl_timestamp"
+        " WHERE timestamp >= ?",
+        (since,),
+    ).fetchone()
+    return row[0], row[1]
+
+
 def get_history_count_today():
     """Count distinct albums with successful tracks since midnight."""
     now = datetime.now()
@@ -1007,6 +1017,15 @@ def get_queue():
     return [dict(row) for row in rows]
 
 
+def get_queued_entries():
+    rows = db.get_db().execute(
+        "SELECT album_id, force FROM download_queue WHERE status = ?"
+        " ORDER BY position",
+        (QUEUE_STATUS_QUEUED,),
+    ).fetchall()
+    return [(row["album_id"], bool(row["force"])) for row in rows]
+
+
 def queue_fingerprint():
     """Cheap summary of download_queue: changes whenever the queue's rows change."""
     row = db.get_db().execute(
@@ -1368,6 +1387,7 @@ def get_cached_missing_albums_summary():
         "SELECT album_id, foreign_album_id, title, artist_id, artist_name,"
         " release_date, track_count, missing_track_count, cover_url"
         " FROM missing_albums_cache"
+        " WHERE album_id NOT IN (SELECT album_id FROM excluded_albums)"
         " ORDER BY release_date DESC, album_id DESC"
     ).fetchall()
     return [
@@ -1389,6 +1409,40 @@ def get_cached_missing_albums_summary():
         }
         for row in rows
     ]
+
+
+def exclude_album(album_id, title="", artist_name=""):
+    conn = db.get_db()
+    conn.execute(
+        "INSERT OR REPLACE INTO excluded_albums"
+        " (album_id, title, artist_name, excluded_at) VALUES (?, ?, ?, ?)",
+        (int(album_id), title or "", artist_name or "", time.time()),
+    )
+    conn.commit()
+    dequeue_album(int(album_id))
+
+
+def include_album(album_id):
+    conn = db.get_db()
+    removed = conn.execute(
+        "DELETE FROM excluded_albums WHERE album_id = ?", (int(album_id),),
+    ).rowcount
+    conn.commit()
+    return bool(removed)
+
+
+def get_excluded_albums():
+    rows = db.get_db().execute(
+        "SELECT album_id, title, artist_name, excluded_at"
+        " FROM excluded_albums ORDER BY excluded_at DESC"
+    ).fetchall()
+    return [dict(row) for row in rows]
+
+
+def is_album_excluded(album_id):
+    return db.get_db().execute(
+        "SELECT 1 FROM excluded_albums WHERE album_id = ?", (int(album_id),),
+    ).fetchone() is not None
 
 
 def count_cached_missing_albums():
@@ -1502,7 +1556,9 @@ def get_cached_album_index():
     key = tuple(
         conn.execute(
             "SELECT (SELECT COALESCE(current_run_id, 0) FROM sync_state"
-            " WHERE id = 1), (SELECT COUNT(*) FROM missing_albums_cache)"
+            " WHERE id = 1), (SELECT COUNT(*) FROM missing_albums_cache),"
+            " (SELECT COUNT(*) || ':' || COALESCE(MAX(excluded_at), 0)"
+            " FROM excluded_albums)"
         ).fetchone()
     )
     global _album_index_key, _album_index_rows
@@ -1512,6 +1568,7 @@ def get_cached_album_index():
         "SELECT album_id, title, artist_name, release_date,"
         " track_count, cover_url"
         " FROM missing_albums_cache"
+        " WHERE album_id NOT IN (SELECT album_id FROM excluded_albums)"
     ).fetchall()
     _album_index_rows = [dict(row) for row in rows]
     _album_index_key = key
@@ -1528,7 +1585,8 @@ def get_cached_album(album_id):
     row = conn.execute(
         "SELECT album_id, title, artist_name, release_date,"
         " track_count, cover_url"
-        " FROM missing_albums_cache WHERE album_id = ?",
+        " FROM missing_albums_cache WHERE album_id = ?"
+        " AND album_id NOT IN (SELECT album_id FROM excluded_albums)",
         (int(album_id),),
     ).fetchone()
     return dict(row) if row else None

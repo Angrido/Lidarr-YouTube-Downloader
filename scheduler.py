@@ -4,11 +4,15 @@ Periodically checks Lidarr for missing albums and optionally adds
 them to the download queue.
 """
 
+import glob
 import logging
+import os
 import time
+from datetime import datetime
 
 import schedule
 
+import db
 import models
 from config import load_config, retry_cooldown_seconds
 from lidarr import get_missing_albums
@@ -127,13 +131,77 @@ def _scheduled_check():
         )
 
 
+AUTO_BACKUP_INTERVAL = 24 * 3600
+BACKUP_GLOB = "lidarr-yt-backup-*.db"
+
+
+def _config_dir():
+    return os.path.dirname(db.DB_PATH) or "."
+
+
+def auto_backup(now=None):
+    keep = int(load_config().get("auto_backup_keep", 0) or 0)
+    if keep <= 0:
+        return None
+    now = time.time() if now is None else now
+    folder = os.path.join(_config_dir(), "backups")
+    os.makedirs(folder, exist_ok=True)
+    existing = sorted(glob.glob(os.path.join(folder, BACKUP_GLOB)))
+    if existing and now - os.path.getmtime(existing[-1]) < AUTO_BACKUP_INTERVAL:
+        return None
+    name = time.strftime("lidarr-yt-backup-%Y%m%d-%H%M%S.db", time.localtime(now))
+    path = os.path.join(folder, name)
+    db.write_backup(path + ".tmp")
+    os.replace(path + ".tmp", path)
+    for old in sorted(glob.glob(os.path.join(folder, BACKUP_GLOB)))[:-keep]:
+        os.remove(old)
+    logger.info("Database backup written to %s", path)
+    return path
+
+
+def daily_summary(now=None):
+    cfg = load_config()
+    now = datetime.now() if now is None else now
+    if now.hour < int(cfg.get("daily_summary_hour", 9)):
+        return False
+    marker = os.path.join(_config_dir(), ".daily_summary")
+    today = now.date().isoformat()
+    try:
+        with open(marker) as f:
+            if f.read().strip() == today:
+                return False
+    except OSError:
+        pass
+    with open(marker, "w") as f:
+        f.write(today)
+    downloaded, failed = models.count_track_attempts_since(
+        now.timestamp() - 24 * 3600,
+    )
+    queued = models.get_queue_length()
+    message = (
+        f"Last 24 hours: {downloaded} tracks downloaded, {failed} failed."
+        f" {queued} albums in the queue."
+    )
+    send_notifications(
+        message,
+        log_type="daily_summary",
+        embed_data={
+            "title": "Daily summary",
+            "description": message,
+            "color": 0x7C5CFF,
+        },
+    )
+    return True
+
+
 def run_scheduler():
     """Run the schedule loop forever, checking every 10 seconds."""
     while True:
-        try:
-            schedule.run_pending()
-        except Exception:
-            logger.exception("Scheduler job failed; will retry next cycle")
+        for job in (schedule.run_pending, auto_backup, daily_summary):
+            try:
+                job()
+            except Exception:
+                logger.exception("Scheduler job failed; will retry next cycle")
         time.sleep(10)
 
 

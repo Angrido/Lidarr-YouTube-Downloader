@@ -3,6 +3,38 @@
 ## 2.0.2
 
 ### Added
+- **Stuck albums no longer stop the queue** (issue #129). An album that
+  makes no progress for `stall_timeout_minutes` (Settings › Automation ›
+  *Stop a stuck album after*, 30 min by default, 0 turns it off) is stopped,
+  logged as an album error and notified, with every thread's stack in the
+  console log. If it is still stuck 5 minutes later (a thread blocked
+  inside a network read or ffmpeg cannot be interrupted) the album leaves
+  the queue and the app restarts itself, so the next album starts instead of
+  the queue waiting for a manual restart.
+- **Download hours** (Settings › Automation): queued albums only start
+  between two times you choose (server time, past midnight allowed, e.g.
+  23:00–06:00); an album already downloading finishes. The queue's
+  time-left line says it is waiting for the download hours. Empty = any
+  time (default).
+- **Speed limit per track** (Settings › YouTube access › Request pacing,
+  `yt_rate_limit_kbs`): caps each track's download speed in KB/s so the
+  rest of the network keeps its bandwidth. 0 = no limit (default).
+- **Never download an album** — the track list of an album in the Library
+  has *Never download*: the album leaves the Library, the queue, the
+  scheduler and the Newznab feed Lidarr searches, while staying monitored
+  in Lidarr. A toast offers *Undo*, and Settings › Library & metadata ›
+  *Never download* lists the excluded albums with *Allow again*. Schema 14
+  adds the `excluded_albums` table.
+- **Daily automatic backups** (Settings › Backup & restore,
+  `auto_backup_keep`): once a day the database is copied to
+  `/config/backups`, keeping the newest N copies. 0 = off (default).
+- **Daily summary notification** — tick *Daily summary* on any channel
+  (Telegram, Discord, Ntfy, Apprise) to get, once a day at
+  `daily_summary_hour` (9 by default), the tracks downloaded and failed in
+  the last 24 hours and the albums waiting in the queue.
+- `GET /api/debug/threads` (behind the login, when enabled) shows the
+  stack of every thread and any album the watchdog is watching, to attach
+  to a bug report.
 - **No more downloading the same track twice** (issue #112). 7 % of the successes in a
   real database (4 112 of 58 344, ≈ 41 GB) were a recording the app already
   had: box releases that list the album on every medium (*Appetite for
@@ -100,6 +132,22 @@
   or off starts a sync right away.
 
 ### Changed
+- **Stop stops the album, not the queue** — the *Stop* button on the
+  Library and Downloads pages used to stop the download **and** empty the
+  whole queue. It now stops only the album downloading; the next queued
+  album starts (pause the queue to stop everything, *Clear queue* still
+  empties it). `POST /api/download/stop` keeps clearing the queue unless it
+  is sent `{"clear_queue": false}`.
+- **Phones: content first** — on the Library the four status tiles are one
+  swipeable row and the actions a 2 × 2 grid, so the albums start much
+  higher; on Downloads the *Now downloading* card puts a small cover beside
+  the title instead of a large one above it, so the track list shows
+  without scrolling. The tab bar is more opaque, so page text no longer
+  shows through its labels.
+- **Lighter queue dispatcher** — while an album is downloading and Lidarr
+  has no grab waiting, the dispatcher no longer reads the whole queue every
+  2 seconds (8 600 rows on a large install, for nothing); when it does read
+  it, only the queued rows' id and *force* flag are loaded.
 - **Smoother motion** — moving between pages cross-fades the content while
   the sidebar and tab bar stay still, cards and shelves rise in gently as
   you scroll, and Explore shelves, album tracklists and the Insights tiles

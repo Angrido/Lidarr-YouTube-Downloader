@@ -60,9 +60,11 @@ from notifications import (
 from utils import (
     BaseNotMountedError,
     makedirs_safe,
+    outside_download_window,
     relax_dir_permissions,
     sanitize_filename,
     set_permissions,
+    thread_stacks,
 )
 
 logger = logging.getLogger(__name__)
@@ -108,9 +110,11 @@ def automatic_downloads_held():
     The queue is paused, a restart is pending, or the VPN is being restarted
     to get a new IP (a download started now would lose its connection).
     """
+    cfg = load_config()
     return (
         restart_pending.is_set()
-        or bool(load_config().get("queue_paused"))
+        or bool(cfg.get("queue_paused"))
+        or outside_download_window(cfg)
         or vpn.rotating()
     )
 
@@ -410,7 +414,7 @@ def active_client_album_count():
         return sum(1 for s in _active_states.values() if s.get("is_client"))
 
 
-def stop_download():
+def stop_download(clear_queue=True):
     """Signal every active download to stop and clear the queue."""
     with queue_lock:
         states = [download_process] + [
@@ -423,7 +427,8 @@ def stop_download():
                     "pending", "searching", "downloading", "verifying",
                 ):
                     track["skip"] = True
-        models.clear_queue()
+        if clear_queue:
+            models.clear_queue()
 
 
 def _match_itunes_track(itunes_tracks, track):
@@ -3288,12 +3293,10 @@ def _dispatch_next_from_queue():
     except Exception:
         logger.warning("VPN rotation check failed", exc_info=True)
         vpn.defer()
+    if download_process["active"] and not download_client.has_queued_jobs():
+        return
     try:
-        queued = [
-            (row["album_id"], bool(row.get("force", 0)))
-            for row in models.get_queue()
-            if row["status"] == models.QUEUE_STATUS_QUEUED
-        ]
+        queued = models.get_queued_entries()
     except Exception:
         logger.warning("Queue lookup failed", exc_info=True)
         return
@@ -3337,6 +3340,117 @@ def _dispatch_next_from_queue():
         return
 
 
+STALL_RESTART_GRACE_SECONDS = 300
+_ACTIVE_TRACK_STATUSES = ("pending", "searching", "downloading", "verifying")
+
+_stalls = {}
+
+restart_process = None
+
+
+def _activity_fingerprint(state):
+    return (
+        state.get("current_track_index"),
+        tuple(
+            (t.get("status"), t.get("progress_percent"))
+            for t in state.get("tracks", [])
+        ),
+    )
+
+
+def _stall_limit_seconds():
+    return max(0, int(load_config().get("stall_timeout_minutes", 30) or 0)) * 60
+
+
+def stalled_downloads(now=None):
+    now = time.monotonic() if now is None else now
+    return [
+        {
+            "album_id": album_id,
+            "idle_seconds": round(now - seen["since"]),
+            "stopping": seen["stopped_at"] is not None,
+        }
+        for album_id, seen in list(_stalls.items())
+    ]
+
+
+def check_stalled_downloads(now=None):
+    now = time.monotonic() if now is None else now
+    limit = _stall_limit_seconds()
+    with queue_lock:
+        running = {
+            album_id: (state, _activity_fingerprint(state))
+            for album_id, state in _active_states.items()
+        }
+    for album_id in list(_stalls):
+        if album_id not in running or not limit:
+            del _stalls[album_id]
+    if not limit:
+        return
+    for album_id, (state, fingerprint) in running.items():
+        seen = _stalls.get(album_id)
+        if seen and seen["stopped_at"] is not None:
+            if now - seen["stopped_at"] >= STALL_RESTART_GRACE_SECONDS:
+                _restart_after_stall(album_id, state)
+                return
+            continue
+        if seen is None or seen["fingerprint"] != fingerprint:
+            _stalls[album_id] = {
+                "fingerprint": fingerprint, "since": now, "stopped_at": None,
+            }
+            continue
+        if now - seen["since"] >= limit:
+            seen["stopped_at"] = now
+            _stop_stalled_album(album_id, state, now - seen["since"])
+
+
+def _stop_stalled_album(album_id, state, idle_seconds):
+    minutes = round(idle_seconds / 60)
+    title = state.get("album_title") or f"album {album_id}"
+    artist = state.get("artist_name", "")
+    logger.warning(
+        "Album %s (%s - %s) made no progress for %d min: stopping it."
+        " Thread stacks:\n%s",
+        album_id, artist, title, minutes, thread_stacks(),
+    )
+    with queue_lock:
+        state["stop"] = True
+        for track in state.get("tracks", []):
+            if track.get("status") in _ACTIVE_TRACK_STATUSES:
+                track["skip"] = True
+    _log_album_error(
+        album_id, title, artist,
+        f"Stopped: no download progress for {minutes} minutes",
+    )
+    send_notifications(
+        f"{artist} - {title}: no download progress for {minutes} minutes,"
+        " the album was stopped.",
+        log_type="album_error",
+        embed_data={
+            "title": "Album stopped: no progress",
+            "description": f"{artist} — {title}",
+            "color": 0xE74C3C,
+        },
+    )
+
+
+def _restart_after_stall(album_id, state):
+    import download_client
+
+    logger.error(
+        "Album %s is still stuck %d s after it was stopped: restarting the"
+        " app so the queue can go on. Thread stacks:\n%s",
+        album_id, STALL_RESTART_GRACE_SECONDS, thread_stacks(),
+    )
+    if state.get("is_client"):
+        download_client.mark_failed(album_id, "No download progress")
+    else:
+        models.dequeue_album(album_id)
+    _stalls.clear()
+    if restart_process:
+        restart_process()
+
+
 def process_download_queue():
     """Continuously process the download queue in a loop.
 
@@ -3344,6 +3458,10 @@ def process_download_queue():
     download-client jobs per ``download_client_concurrent_albums``.
     """
     while True:
+        try:
+            check_stalled_downloads()
+        except Exception:
+            logger.warning("Stall check failed", exc_info=True)
         try:
             _dispatch_next_from_queue()
         except Exception as e:

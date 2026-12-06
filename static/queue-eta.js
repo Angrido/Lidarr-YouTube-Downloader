@@ -66,13 +66,14 @@
         var held = {
             restarting: ["refresh", "A restart is pending — nothing new will start", "Restart pending"],
             paused: ["pause", "Queue paused", "Paused"],
+            outside_window: ["clock", "Outside the download hours — the queue waits until they start", "Waiting for download hours"],
             vpn_rotating: ["refresh", "VPN restarting for a new IP — the queue continues in a moment", "VPN restarting"],
             vpn_blocked: ["alert", "Queue held until the VPN gets a new IP", "Held for the VPN"],
         }[state];
 
         if (held) {
             out.icon = held[0];
-            out.tone = state === "paused" || state === "restarting" ? "info" : "warning";
+            out.tone = state === "paused" || state === "restarting" || state === "outside_window" ? "info" : "warning";
             out.headline = left ? held[1] + " — about " + left + " left once it runs" : held[1];
             out.short = held[2];
         } else if (state === "insufficient_data" || !eta) {

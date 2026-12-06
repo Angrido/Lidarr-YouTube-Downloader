@@ -42,6 +42,7 @@
     <label class="check-chip"><input type="checkbox" id="{{ prefix }}download_outcome" value="download_outcome"><span>{{ ico('check') }}Download success / partial</span></label>
     <label class="check-chip"><input type="checkbox" id="{{ prefix }}import_outcome" value="import_outcome"><span>{{ ico('check') }}Import success / partial</span></label>
     <label class="check-chip"><input type="checkbox" id="{{ prefix }}album_error" value="album_error"><span>{{ ico('check') }}Album error</span></label>
+    <label class="check-chip"><input type="checkbox" id="{{ prefix }}daily_summary" value="daily_summary"><span>{{ ico('check') }}Daily summary</span></label>
 </div>
 {% endmacro %}
 <head>
@@ -859,18 +860,32 @@
                             </div>
                         </div>
                         <div class="settings-group">
+                            <p class="ui-group-title">Download hours</p>
+                            <div class="ui-group">
+                                {% call inline_row('downloadWindowStart', 'Start downloading at', 'Queued albums only start between these two times (server time); an album already downloading finishes. The end can be past midnight, e.g. 01:00 to 07:00 or 23:00 to 06:00. Leave both empty to download at any time.', 'clock', 'info', err=true) %}
+                                <input type="time" class="ui-input ui-input-num" id="downloadWindowStart" aria-describedby="downloadWindowStart-desc">
+                                {% endcall %}
+                                {% call inline_row('downloadWindowEnd', 'Stop starting albums at', 'No new album starts from this time until the start time.', 'pause', 'warning', err=true) %}
+                                <input type="time" class="ui-input ui-input-num" id="downloadWindowEnd" aria-describedby="downloadWindowEnd-desc">
+                                {% endcall %}
+                            </div>
+                        </div>
+                        <div class="settings-group">
                             <p class="ui-group-title">Failing tracks</p>
                             <div class="ui-group">
                                 {{ switch_row('trackRetryBackoffBtn', 'Back off failing tracks', 'A track that keeps failing (e.g. a song that simply isn&#39;t on YouTube) waits twice as long after each failure instead of being retried every cycle forever &mdash; capped at 30 days, so it is still found if it appears later. Turn off to retry every run.', 'gauge', 'warning') }}
                                 {% call inline_row('maxTrackRetries', 'Max retries per track', 'Give up on a track for good after this many consecutive failures. Set to 0 to never give up (just keep backing off). Adding an album to the queue by hand always retries everything immediately.', 'ban', 'danger', err=true) %}
                                 <span class="num-field"><input type="number" class="ui-input ui-input-num" id="maxTrackRetries" value="0" min="0" step="1" inputmode="numeric" aria-describedby="maxTrackRetries-desc"><span class="num-unit" aria-hidden="true"></span></span>
                                 {% endcall %}
+                                {% call inline_row('stallTimeoutMinutes', 'Stop a stuck album after', 'An album that makes no progress for this long is stopped and logged; if it is still stuck 5 minutes later the app restarts so the queue goes on. Set to 0 to turn this off.', 'clock', 'danger', err=true) %}
+                                <span class="num-field"><input type="number" class="ui-input ui-input-num" id="stallTimeoutMinutes" value="30" min="0" max="1440" step="1" inputmode="numeric" aria-describedby="stallTimeoutMinutes-desc"><span class="num-unit" aria-hidden="true">min</span></span>
+                                {% endcall %}
                             </div>
                         </div>
                         <div class="settings-group">
                             <p class="ui-group-title">Duplicate tracks</p>
                             <div class="ui-group">
-                                {% call stack_row('dedupeMode', 'Don&#39;t download the same track twice', 'The same recording can sit several times in one release (box editions that repeat the album on every disc), on the single, the album and a compilation, or come back when an album is queued again. &ldquo;Log only&rdquo; (default) just writes what would have been saved to the log. &ldquo;Reuse&rdquo; copies the verified file and re-tags it instead of searching and downloading again. Only files whose audio AcoustID identified as that recording are reused, and a forced re-download always downloads.', 'copy', 'teal') %}
+                                {% call stack_row('dedupeMode', 'Don’t download the same track twice', 'The same recording can sit several times in one release (box editions that repeat the album on every disc), on the single, the album and a compilation, or come back when an album is queued again. &ldquo;Log only&rdquo; (default) just writes what would have been saved to the log. &ldquo;Reuse&rdquo; copies the verified file and re-tags it instead of searching and downloading again. Only files whose audio AcoustID identified as that recording are reused, and a forced re-download always downloads.', 'copy', 'teal') %}
                                 <select class="ui-select select-field-md" id="dedupeMode" aria-describedby="dedupeMode-desc">
                                     <option value="log">Log only (default)</option>
                                     <option value="reuse">Reuse existing files</option>
@@ -991,6 +1006,12 @@
                                 {% endcall %}
                             </div>
                         </div>
+                        <div class="settings-group" data-search-unit>
+                            <p class="ui-group-title" id="excludedAlbumsTitle">Never download</p>
+                            <div class="ui-group" id="excludedAlbums" role="list" aria-labelledby="excludedAlbumsTitle" aria-live="polite">
+                                <div class="ui-group-row" role="listitem"><p class="ui-group-row-desc">Loading…</p></div>
+                            </div>
+                        </div>
                     </section>
 
                     <section class="settings-section" id="sec-search" aria-labelledby="sec-search-title" data-section>
@@ -1086,6 +1107,9 @@
                                 {% call inline_row('ytMaxSleepInterval', 'Pause before each download — max', 'Upper end of the random pause. Equal to the minimum for a fixed pause.', 'pause', 'warning', err=true) %}
                                 <span class="num-field"><input type="number" class="ui-input ui-input-num" id="ytMaxSleepInterval" value="5" min="0" max="300" step="1" inputmode="numeric" aria-describedby="ytMaxSleepInterval-desc"><span class="num-unit" aria-hidden="true">s</span></span>
                                 {% endcall %}
+                                {% call inline_row('ytRateLimit', 'Speed limit per track', 'Caps how fast each track downloads, to leave bandwidth for the rest of your network. With several tracks in parallel the total is this times the number of tracks. 0 = no limit.', 'gauge', 'teal', err=true) %}
+                                <span class="num-field"><input type="number" class="ui-input ui-input-num" id="ytRateLimit" value="0" min="0" max="1000000" step="100" inputmode="numeric" aria-describedby="ytRateLimit-desc"><span class="num-unit" aria-hidden="true">KB/s</span></span>
+                                {% endcall %}
                             </div>
                         </div>
                         <div class="settings-group">
@@ -1160,6 +1184,14 @@
                         <div class="settings-section-head">
                             <h2 class="settings-section-title" id="sec-notifications-title" tabindex="-1">Notifications</h2>
                             <p class="section-desc">Get told about downloads on Telegram, Discord, Ntfy or any service Apprise supports. A channel is enabled once its token, webhook, topic or URL is filled in.</p>
+                        </div>
+                        <div class="settings-group">
+                            <p class="ui-group-title">Daily summary</p>
+                            <div class="ui-group">
+                                {% call inline_row('dailySummaryHour', 'Send the daily summary at', 'Once a day: tracks downloaded and failed in the last 24 hours and the albums waiting in the queue (server time). Tick <strong>Daily summary</strong> on a channel below to receive it.', 'bell', 'info', err=true) %}
+                                <span class="num-field"><input type="number" class="ui-input ui-input-num" id="dailySummaryHour" value="9" min="0" max="23" step="1" inputmode="numeric" aria-describedby="dailySummaryHour-desc"><span class="num-unit" aria-hidden="true">h</span></span>
+                                {% endcall %}
+                            </div>
                         </div>
                         <div class="settings-group">
                             <p class="ui-group-title">Telegram</p>
@@ -1376,6 +1408,9 @@ SABnzbd client   → URL Base:  /api/sabnzbd/</pre>
                                 {% call inline_row('exportBackupRow', 'Back up database', 'Download a full backup of the app database — download history, logs, queue, banned URLs and playlist imports. Keep it safe to restore after a reset or on a new install. (Your <code>config.json</code> is exported separately, above.)', 'database', 'info', label_for=false, wrap=true) %}
                                 <button type="button" class="ui-btn ui-btn-secondary ui-btn-sm" onclick="exportBackup()">{{ ico('database') }}<span>Download backup (.db)</span></button>
                                 {% endcall %}
+                                {% call inline_row('autoBackupKeep', 'Daily automatic backups', 'Once a day the database is copied to <code>/config/backups</code>; this many copies are kept, the oldest deleted. 0 = off.', 'clock', 'teal', err=true) %}
+                                <span class="num-field"><input type="number" class="ui-input ui-input-num" id="autoBackupKeep" value="0" min="0" max="60" step="1" inputmode="numeric" aria-describedby="autoBackupKeep-desc"><span class="num-unit" aria-hidden="true"></span></span>
+                                {% endcall %}
                                 {% call stack_row('backupFileInput', 'Restore database', 'Upload a previously downloaded backup to <strong>replace</strong> the current database. The app restarts to apply it. Not available while a download is running.', 'history', 'danger', label_for=false) %}
                                 <label class="ui-dropzone" id="backupDropzone">
                                     <input type="file" id="backupFileInput" accept=".db,.sqlite,.sqlite3" aria-labelledby="backupFileInput-label" aria-describedby="backupFileInput-desc backupDropzoneSub" onchange="handleBackupImport(event)">
@@ -1456,6 +1491,7 @@ SABnzbd client   → URL Base:  /api/sabnzbd/</pre>
                 if (target) requestAnimationFrame(() => jumpToSection(target));
             });
             loadYtdlpVersion();
+            loadExcludedAlbums();
             loadAuthStatus();
             document.addEventListener('keydown', (e) => {
                 if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 's') {
@@ -1481,6 +1517,37 @@ SABnzbd client   → URL Base:  /api/sabnzbd/</pre>
             await UI.guard($('configRetryBtn'), loadConfig, 'Loading…');
         }
 
+        async function loadExcludedAlbums() {
+            const box = $('excludedAlbums');
+            let albums;
+            try {
+                albums = await UI.fetchJSON('/api/albums/excluded');
+            } catch (e) {
+                box.innerHTML = '<div class="ui-group-row" role="listitem"><p class="ui-group-row-desc">Could not load the excluded albums.</p></div>';
+                return;
+            }
+            if (!albums.length) {
+                box.innerHTML = '<div class="ui-group-row" role="listitem"><p class="ui-group-row-desc">No excluded albums. Use <strong>Never download</strong> in an album&#39;s track list in the Library to keep it out of the Library, the scheduler and Lidarr&#39;s searches here.</p></div>';
+                return;
+            }
+            box.innerHTML = albums.map((a) => `<div class="ui-group-row" role="listitem">
+                <div class="ui-group-row-text"><span class="ui-group-row-title bidi">${UI.escape(a.title || 'Album ' + a.album_id)}</span><p class="ui-group-row-desc bidi">${UI.escape(a.artist_name || '')}</p></div>
+                <div class="ui-group-row-control"><button type="button" class="ui-btn ui-btn-tinted ui-btn-sm" data-include="${Number(a.album_id)}">Allow again<span class="sr-only">: ${UI.escape(a.title || '')}</span></button></div>
+            </div>`).join('');
+            box.querySelectorAll('[data-include]').forEach((btn) => {
+                btn.addEventListener('click', () => UI.guard(btn, async () => {
+                    try {
+                        const res = await fetch('/api/albums/' + btn.dataset.include + '/include', { method: 'POST' });
+                        if (!res.ok) throw new Error('Server returned ' + res.status);
+                        UI.toast('The album is back in the Library', { type: 'success' });
+                        await loadExcludedAlbums();
+                    } catch (e) {
+                        UI.toast('Could not allow the album again: ' + e.message, { type: 'error' });
+                    }
+                }));
+            });
+        }
+
         async function loadConfig() {
             try {
                 const res = await fetch('/api/config');
@@ -1504,7 +1571,7 @@ SABnzbd client   → URL Base:  /api/sabnzbd/</pre>
         }
 
         function setChecks(prefix, types) {
-            ['download_started', 'album_error'].forEach((type) => {
+            ['download_started', 'album_error', 'daily_summary'].forEach((type) => {
                 const cb = $(prefix + type);
                 if (cb) cb.checked = types.includes(type);
             });
@@ -1516,7 +1583,7 @@ SABnzbd client   → URL Base:  /api/sabnzbd/</pre>
 
         function readChecks(prefix) {
             const out = [];
-            ['download_started', 'album_error'].forEach((type) => {
+            ['download_started', 'album_error', 'daily_summary'].forEach((type) => {
                 const cb = $(prefix + type);
                 if (cb && cb.checked) out.push(type);
             });
@@ -1621,6 +1688,12 @@ SABnzbd client   → URL Base:  /api/sabnzbd/</pre>
             setSwitch('trackRetryBackoffBtn', conf.track_retry_backoff !== false);
             setSwitch('syncPartialAlbumsBtn', conf.sync_partial_albums === true);
             $('maxTrackRetries').value = conf.max_track_retries != null ? conf.max_track_retries : 0;
+            $('stallTimeoutMinutes').value = conf.stall_timeout_minutes != null ? conf.stall_timeout_minutes : 30;
+            $('downloadWindowStart').value = conf.download_window_start || '';
+            $('downloadWindowEnd').value = conf.download_window_end || '';
+            $('ytRateLimit').value = conf.yt_rate_limit_kbs != null ? conf.yt_rate_limit_kbs : 0;
+            $('autoBackupKeep').value = conf.auto_backup_keep != null ? conf.auto_backup_keep : 0;
+            $('dailySummaryHour').value = conf.daily_summary_hour != null ? conf.daily_summary_hour : 9;
             $('dedupeMode').value = conf.dedupe_mode || 'log';
             $('dedupeSameAlbum').value = conf.dedupe_same_album || 'skip';
             setSwitch('dedupeCrossAlbumBtn', conf.dedupe_cross_album !== false);
@@ -1636,6 +1709,12 @@ SABnzbd client   → URL Base:  /api/sabnzbd/</pre>
                 track_retry_backoff: $('trackRetryBackoffBtn').checked,
                 sync_partial_albums: $('syncPartialAlbumsBtn').checked,
                 max_track_retries: parseInt($('maxTrackRetries').value, 10) || 0,
+                stall_timeout_minutes: parseInt($('stallTimeoutMinutes').value, 10) || 0,
+                download_window_start: $('downloadWindowStart').value,
+                download_window_end: $('downloadWindowEnd').value,
+                yt_rate_limit_kbs: parseInt($('ytRateLimit').value, 10) || 0,
+                auto_backup_keep: parseInt($('autoBackupKeep').value, 10) || 0,
+                daily_summary_hour: parseInt($('dailySummaryHour').value, 10) || 0,
                 dedupe_mode: $('dedupeMode').value || 'log',
                 dedupe_same_album: $('dedupeSameAlbum').value || 'skip',
                 dedupe_cross_album: $('dedupeCrossAlbumBtn').checked,
@@ -1753,6 +1832,11 @@ SABnzbd client   → URL Base:  /api/sabnzbd/</pre>
             schedulerMaxAlbums: (v) => checkInt(v, 0, null),
             schedulerRetryAfterHours: (v) => checkNum(v, 0, null),
             maxTrackRetries: (v) => checkInt(v, 0, null),
+            stallTimeoutMinutes: (v) => checkInt(v, 0, 1440),
+            ytRateLimit: (v) => checkInt(v, 0, 1000000),
+            autoBackupKeep: (v) => checkInt(v, 0, 60),
+            dailySummaryHour: (v) => checkInt(v, 0, 23),
+            downloadWindowEnd: (v) => (!v) !== (!$('downloadWindowStart').value) ? 'Set both times, or clear both.' : '',
             ytSleepRequests: (v) => checkInt(v, 0, 300),
             ytSleepInterval: (v) => checkInt(v, 0, 300),
             ytMaxSleepInterval: (v) => checkInt(v, 0, 300)

@@ -2115,11 +2115,8 @@ class TestQueueDispatch:
     @staticmethod
     def _patch_queue(monkeypatch, ids):
         monkeypatch.setattr(
-            "models.get_queue",
-            lambda: [
-                {"album_id": album_id, "status": "queued"}
-                for album_id in ids
-            ],
+            "models.get_queued_entries",
+            lambda: [(album_id, False) for album_id in ids],
         )
         monkeypatch.setattr(
             "models.dequeue_album",
@@ -2253,11 +2250,28 @@ class TestQueueDispatch:
         assert state is not None
         assert state is not processing.download_process
 
+    def test_busy_foreground_without_client_jobs_skips_the_queue_read(
+        self, monkeypatch,
+    ):
+        import processing
+        import download_client
+
+        def boom():
+            raise AssertionError("the queue was read with nothing to start")
+
+        monkeypatch.setattr("models.get_queued_entries", boom)
+        monkeypatch.setattr(download_client, "has_queued_jobs", lambda: False)
+        processing.download_process["active"] = True
+        started = self._capture_threads(monkeypatch)
+        processing._dispatch_next_from_queue()
+        assert started == []
+
     def test_client_runs_in_background_when_foreground_busy(self, monkeypatch):
         import processing
         import download_client
         self._patch_queue(monkeypatch, [42])
         monkeypatch.setattr(download_client, "is_client_album", lambda a: True)
+        monkeypatch.setattr(download_client, "has_queued_jobs", lambda: True)
         self._patch_limit(monkeypatch, 2)
         processing.download_process["active"] = True
         started = self._capture_threads(monkeypatch)
@@ -2305,6 +2319,7 @@ class TestQueueDispatch:
         monkeypatch.setattr(
             download_client, "is_client_album", lambda a: a == 42,
         )
+        monkeypatch.setattr(download_client, "has_queued_jobs", lambda: True)
         self._patch_limit(monkeypatch, 2)
         processing.download_process["active"] = True
         started = self._capture_threads(monkeypatch)
@@ -2319,8 +2334,8 @@ class TestQueueDispatch:
         import processing
         import download_client
         monkeypatch.setattr(
-            "models.get_queue",
-            lambda: [{"album_id": 42, "status": "queued", "force": forced}],
+            "models.get_queued_entries",
+            lambda: [(42, forced)],
         )
         dequeued, statuses = [], []
         monkeypatch.setattr("models.dequeue_album", dequeued.append)
@@ -4035,3 +4050,102 @@ class TestMultiDiscTrackNumbers:
         assert [(t["title"], t["mediumNumber"]) for t in out] == [
             ("Song", 1), ("Intro", 2),
         ]
+
+
+class TestStallWatchdog:
+    LIMIT = 30 * 60
+
+    @pytest.fixture
+    def stalled(self, monkeypatch):
+        import processing
+
+        state = processing._make_download_state()
+        state.update(
+            active=True, album_id=5, album_title="Album", artist_name="Artist",
+            tracks=[{"status": "downloading", "progress_percent": "10%"}],
+        )
+        monkeypatch.setattr(processing, "_active_states", {5: state})
+        monkeypatch.setattr(processing, "_stalls", {})
+        monkeypatch.setattr(
+            processing, "load_config", lambda: {"stall_timeout_minutes": 30},
+        )
+        calls = {"logs": [], "notes": [], "dequeued": [], "restarts": []}
+        monkeypatch.setattr(
+            processing, "_log_album_error",
+            lambda *a: calls["logs"].append(a),
+        )
+        monkeypatch.setattr(
+            processing, "send_notifications",
+            lambda *a, **k: calls["notes"].append(a),
+        )
+        monkeypatch.setattr(
+            processing.models, "dequeue_album", calls["dequeued"].append,
+        )
+        monkeypatch.setattr(
+            processing, "restart_process", lambda: calls["restarts"].append(1),
+        )
+        return processing, state, calls
+
+    def test_progress_keeps_the_album_running(self, stalled):
+        processing, state, calls = stalled
+        processing.check_stalled_downloads(now=0)
+        state["tracks"][0]["progress_percent"] = "50%"
+        processing.check_stalled_downloads(now=self.LIMIT - 1)
+        processing.check_stalled_downloads(now=2 * self.LIMIT - 2)
+        assert state["stop"] is False
+        assert calls["logs"] == []
+
+    def test_no_progress_stops_and_logs_the_album(self, stalled):
+        processing, state, calls = stalled
+        processing.check_stalled_downloads(now=0)
+        processing.check_stalled_downloads(now=self.LIMIT)
+        assert state["stop"] is True
+        assert state["tracks"][0]["skip"] is True
+        assert calls["logs"][0][0] == 5
+        assert "30 minutes" in calls["logs"][0][3]
+        assert len(calls["notes"]) == 1
+        assert calls["restarts"] == []
+
+    def test_still_stuck_after_the_grace_restarts_the_app(self, stalled):
+        processing, state, calls = stalled
+        processing.check_stalled_downloads(now=0)
+        processing.check_stalled_downloads(now=self.LIMIT)
+        state["tracks"][0]["status"] = "skipped"
+        grace = processing.STALL_RESTART_GRACE_SECONDS
+        processing.check_stalled_downloads(now=self.LIMIT + grace - 1)
+        assert calls["restarts"] == []
+        processing.check_stalled_downloads(now=self.LIMIT + grace)
+        assert calls["dequeued"] == [5]
+        assert calls["restarts"] == [1]
+
+    def test_a_stopped_album_that_ends_is_forgotten(self, stalled):
+        processing, state, calls = stalled
+        processing.check_stalled_downloads(now=0)
+        processing.check_stalled_downloads(now=self.LIMIT)
+        processing._active_states.clear()
+        processing.check_stalled_downloads(now=self.LIMIT * 3)
+        assert calls["restarts"] == []
+        assert processing._stalls == {}
+
+    def test_zero_turns_the_watchdog_off(self, stalled, monkeypatch):
+        processing, state, calls = stalled
+        monkeypatch.setattr(
+            processing, "load_config", lambda: {"stall_timeout_minutes": 0},
+        )
+        processing.check_stalled_downloads(now=0)
+        processing.check_stalled_downloads(now=10 * self.LIMIT)
+        assert state["stop"] is False
+
+
+def test_outside_the_download_hours_holds_automatic_downloads(monkeypatch):
+    import processing
+
+    monkeypatch.setattr(
+        processing, "load_config",
+        lambda: {"download_window_start": "01:00",
+                 "download_window_end": "07:00"},
+    )
+    monkeypatch.setattr(processing, "outside_download_window", lambda cfg: True)
+    assert processing.automatic_downloads_held() is True
+    monkeypatch.setattr(processing, "outside_download_window", lambda cfg: False)
+    assert processing.automatic_downloads_held() is False

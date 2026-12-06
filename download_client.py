@@ -163,6 +163,11 @@ def is_client_album(album_id):
         )
 
 
+def has_queued_jobs():
+    with _lock:
+        return any(j["status"] == _STATUS_QUEUED for j in _jobs.values())
+
+
 def cancel_queued(album_id):
     """Drop a Lidarr grab the user removed from the download queue.
 

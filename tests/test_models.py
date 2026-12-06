@@ -462,6 +462,14 @@ def test_enqueue_and_get_queue():
     assert queue[1]["album_id"] == 20
 
 
+def test_get_queued_entries_skips_downloading_rows():
+    models.enqueue_album(10)
+    models.enqueue_album(20, force=True)
+    models.enqueue_album(30)
+    models.set_queue_status(10, models.QUEUE_STATUS_DOWNLOADING)
+    assert models.get_queued_entries() == [(20, True), (30, False)]
+
+
 def test_enqueue_front_goes_to_the_head():
     models.enqueue_album(10)
     models.enqueue_album(20)
@@ -1518,3 +1526,51 @@ def test_history_total_matches_filtered_and_unfiltered_lists():
     partial = models.get_album_history(outcome="partial")
     assert partial["total"] == len(partial["items"]) == 1
     assert partial["counts"]["partial"] == 1
+
+
+# --- Excluded albums ---
+
+
+def _cache_two_albums():
+    models.upsert_missing_album(
+        {"id": 1, "title": "Keep", "artist": {"artistName": "A"}}, run_id=1,
+    )
+    models.upsert_missing_album(
+        {"id": 2, "title": "Skip", "artist": {"artistName": "B"}}, run_id=1,
+    )
+
+
+def test_excluded_album_leaves_library_index_and_queue():
+    _cache_two_albums()
+    models.enqueue_album(2)
+    assert {a["album_id"] for a in models.get_cached_album_index()} == {1, 2}
+    models.exclude_album(2, "Skip", "B")
+    assert [a["id"] for a in models.get_cached_missing_albums_summary()] == [1]
+    assert [a["album_id"] for a in models.get_cached_album_index()] == [1]
+    assert models.get_cached_album(2) is None
+    assert models.get_queue() == []
+    assert models.is_album_excluded(2)
+    assert [a["title"] for a in models.get_excluded_albums()] == ["Skip"]
+
+
+def test_include_album_brings_it_back():
+    _cache_two_albums()
+    models.exclude_album(2)
+    assert models.include_album(2) is True
+    assert models.include_album(2) is False
+    assert {a["id"] for a in models.get_cached_missing_albums_summary()} == {1, 2}
+
+
+def test_count_track_attempts_since():
+    import time
+
+    for n, success in enumerate((True, True, False)):
+        models.add_track_download(
+            album_id=1, album_title="A", artist_name="B",
+            track_title=f"T{n}", track_number=n + 1, success=success,
+            error_message="", youtube_url="", youtube_title="",
+            match_score=0, duration_seconds=0, album_path="",
+            lidarr_album_path="", cover_url="",
+        )
+    assert models.count_track_attempts_since(time.time() - 60) == (2, 1)
+    assert models.count_track_attempts_since(time.time() + 60) == (0, 0)
