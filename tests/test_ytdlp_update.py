@@ -128,6 +128,16 @@ def test_app_update_installs_only_a_new_version(monkeypatch):
     assert installed == ["2026.2.2"]
 
 
+def test_app_update_treats_zero_padded_version_as_installed(monkeypatch):
+    import app as app_module
+    installed = []
+    monkeypatch.setattr(app_module, "get_ytdlp_version", lambda: "2026.12.06")
+    monkeypatch.setattr(ytdlp_update, "install", lambda v: installed.append(v))
+    assert app_module._update_ytdlp("2026.12.6") == ("2026.12.06", "2026.12.06", None)
+    assert app_module._update_ytdlp("2026.11.30") == ("2026.12.06", "2026.12.06", None)
+    assert installed == []
+
+
 def test_app_update_reports_pypi_and_install_failures(monkeypatch):
     import app as app_module
     monkeypatch.setattr(app_module, "get_ytdlp_version", lambda: "2026.1.1")
