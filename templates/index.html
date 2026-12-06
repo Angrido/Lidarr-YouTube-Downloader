@@ -56,17 +56,32 @@
         }
 
         @media (max-width: 560px) {
+            .lib-actions {
+                display: grid;
+                grid-template-columns: repeat(2, minmax(0, 1fr));
+                width: 100%;
+            }
             .lib-actions .ui-btn {
-                flex: 1 1 0;
                 min-width: 0;
                 padding-inline: var(--sp-2);
             }
-            .lib-actions .ui-btn-primary {
-                order: -1;
-                flex-basis: 100%;
-            }
             /* keeps the three secondary actions on one row */
             .lib-btn-extra { display: none; }
+            .lib-hero {
+                display: flex;
+                overflow-x: auto;
+                scroll-snap-type: x mandatory;
+                scrollbar-width: none;
+                margin-inline: calc(-1 * var(--sp-4));
+                padding: var(--sp-1) var(--sp-4) var(--sp-5);
+                margin-bottom: var(--sp-2);
+                scroll-padding-inline: var(--sp-4);
+            }
+            .lib-hero::-webkit-scrollbar { display: none; }
+            .lib-hero > .ui-stat {
+                flex: 0 0 min(44vw, 200px);
+                scroll-snap-align: start;
+            }
         }
 
         .ui-callout .ui-callout-text a {
@@ -2169,21 +2184,25 @@
         }
 
         async function stopDownload(btn) {
-            let msg = "The current download stops and the download queue is cleared.";
+            let msg = "The album downloading now stops.";
             if (lastQueueLength > 0) {
-                msg += ` All ${lastQueueLength} queued ${plural(lastQueueLength, "album")} will be removed from the queue.`;
+                msg += ` The ${lastQueueLength} queued ${plural(lastQueueLength, "album")} stay in the queue and the next one starts; pause the queue to stop everything.`;
             }
-            const ok = await UI.confirm({ title: "Stop downloading?", message: msg, confirmLabel: "Stop & clear queue", danger: true });
+            const ok = await UI.confirm({ title: "Stop this album?", message: msg, confirmLabel: "Stop album", danger: true });
             if (!ok) return;
             await UI.guard(btn, async () => {
                 try {
-                    const res = await fetch("/api/download/stop", { method: "POST" });
+                    const res = await fetch("/api/download/stop", {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({ clear_queue: false }),
+                    });
                     let data = null;
                     try {
                         data = await res.json();
                     } catch (_) {}
                     if (!res.ok || (data && data.success === false)) throw new Error((data && data.message) || `Server returned ${res.status}`);
-                    UI.toast("Download stopped and queue cleared", { type: "success" });
+                    UI.toast("Album stopped", { type: "success" });
                     UI.refreshNav();
                     updateStats();
                 } catch (e) {

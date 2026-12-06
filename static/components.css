@@ -822,7 +822,7 @@ code, kbd, pre, samp {
         bottom: 0;
         height: calc(var(--tabbar-h) + env(safe-area-inset-bottom, 0px));
         padding: 6px 4px env(safe-area-inset-bottom, 0px);
-        background: var(--glass-bg);
+        background: var(--bg-overlay);
         backdrop-filter: var(--glass-blur);
         -webkit-backdrop-filter: var(--glass-blur);
         border-top: 1px solid var(--separator);
@@ -2955,13 +2955,15 @@ body:has(.ui-bulkbar:not([hidden])) .app-main {
 
 @media (max-width: 640px) {
     .ui-nowplaying {
-        grid-template-columns: 1fr;
-        gap: var(--sp-4);
+        grid-template-columns: auto minmax(0, 1fr);
+        align-items: start;
+        gap: var(--sp-3) var(--sp-4);
         padding: var(--sp-4);
     }
     .ui-nowplaying-cover {
-        width: 112px;
-        height: 112px;
+        width: 72px;
+        height: 72px;
+        border-radius: var(--r-md);
     }
 }
 

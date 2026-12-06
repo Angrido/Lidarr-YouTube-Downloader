@@ -479,7 +479,35 @@ class TestDownloadRoute:
         with patch("app.stop_download") as mock_stop:
             resp = client.post("/api/download/stop")
             assert resp.status_code == 200
-            mock_stop.assert_called_once()
+            mock_stop.assert_called_once_with(clear_queue=True)
+
+    def test_download_stop_can_keep_the_queue(self, client):
+        from utils import rate_limit_store
+
+        rate_limit_store.clear()
+        import models
+
+        models.enqueue_album(7)
+        resp = client.post("/api/download/stop", json={"clear_queue": False})
+        assert resp.status_code == 200
+        assert models.get_queue_length() == 1
+
+    def test_download_stop_clears_the_queue_by_default(self, client):
+        from utils import rate_limit_store
+
+        rate_limit_store.clear()
+        import models
+
+        models.enqueue_album(7)
+        client.post("/api/download/stop")
+        assert models.get_queue_length() == 0
+
+    def test_download_stop_rejects_a_non_boolean(self, client):
+        from utils import rate_limit_store
+
+        rate_limit_store.clear()
+        resp = client.post("/api/download/stop", json={"clear_queue": "no"})
+        assert resp.status_code == 400
 
     def test_download_status(self, client):
         with patch("app.get_download_status", return_value={"active": False}):

@@ -111,6 +111,18 @@
   or off starts a sync right away.
 
 ### Changed
+- **Stop stops the album, not the queue** — the *Stop* button on the
+  Library and Downloads pages used to stop the download **and** empty the
+  whole queue. It now stops only the album downloading; the next queued
+  album starts (pause the queue to stop everything, *Clear queue* still
+  empties it). `POST /api/download/stop` keeps clearing the queue unless it
+  is sent `{"clear_queue": false}`.
+- **Phones: content first** — on the Library the four status tiles are one
+  swipeable row and the actions a 2 × 2 grid, so the albums start much
+  higher; on Downloads the *Now downloading* card puts a small cover beside
+  the title instead of a large one above it, so the track list shows
+  without scrolling. The tab bar is more opaque, so page text no longer
+  shows through its labels.
 - **Lighter queue dispatcher** — while an album is downloading and Lidarr
   has no grab waiting, the dispatcher no longer reads the whole queue every
   2 seconds (8 600 rows on a large install, for nothing); when it does read

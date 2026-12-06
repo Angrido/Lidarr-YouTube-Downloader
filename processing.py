@@ -411,7 +411,7 @@ def active_client_album_count():
         return sum(1 for s in _active_states.values() if s.get("is_client"))
 
 
-def stop_download():
+def stop_download(clear_queue=True):
     """Signal every active download to stop and clear the queue."""
     with queue_lock:
         states = [download_process] + [
@@ -424,7 +424,8 @@ def stop_download():
                     "pending", "searching", "downloading", "verifying",
                 ):
                     track["skip"] = True
-        models.clear_queue()
+        if clear_queue:
+            models.clear_queue()
 
 
 def _match_itunes_track(itunes_tracks, track):

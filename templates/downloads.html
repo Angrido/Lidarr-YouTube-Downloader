@@ -805,8 +805,8 @@
                 if (view.activeIndex === null || view.activeIndex === undefined) return;
                 skipTrack(view.activeIndex, view.skipBtn);
             });
-            var stopBtn = textButton('stop', 'Stop & clear queue', 'ui-btn ui-btn-danger ui-btn-sm');
-            stopBtn.title = 'Stop the current download and clear the queue';
+            var stopBtn = textButton('stop', 'Stop album', 'ui-btn ui-btn-danger ui-btn-sm');
+            stopBtn.title = 'Stop the current album; the queue goes on';
             stopBtn.addEventListener('click', function () { stopDownload(stopBtn); });
             actions.append(view.skipBtn, stopBtn);
 
@@ -2137,20 +2137,24 @@
 
         async function stopDownload(btn) {
             var queued = currentQueue.length;
-            var msg = 'Stop the current download and clear the download queue?';
+            var msg = 'The album downloading now stops.';
             if (queued > 0) {
-                msg += ' All ' + queued + ' queued album' + (queued === 1 ? '' : 's') + ' will be removed from the queue.';
+                msg += ' The ' + queued + ' queued album' + (queued === 1 ? '' : 's') + ' stay in the queue and the next one starts; pause the queue to stop everything.';
             }
             const ok = await UI.confirm({
-                title: 'Stop downloading?',
+                title: 'Stop this album?',
                 message: msg,
-                confirmLabel: 'Stop & clear queue',
+                confirmLabel: 'Stop album',
                 danger: true,
             });
             if (!ok) return;
             try {
                 await UI.guard(btn, async function () {
-                    const res = await fetch('/api/download/stop', { method: 'POST' });
+                    const res = await fetch('/api/download/stop', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ clear_queue: false }),
+                    });
                     if (!res.ok) {
                         let data = {};
                         try { data = await res.json(); } catch (_) {}
@@ -2158,7 +2162,7 @@
                     }
                 }, 'Stopping…');
                 UI.refreshNav();
-                UI.toast('Stopping the download and clearing the queue', { type: 'info' });
+                UI.toast('Stopping the album', { type: 'info' });
             } catch (e) {
                 UI.toast('Could not stop the download: ' + e.message, { type: 'error' });
             }

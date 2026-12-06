@@ -1245,7 +1245,15 @@ def api_download_stop():
         f"stop:{client_ip}", rate_limit_store, window=5, max_requests=3
     ):
         return jsonify({"success": False, "message": "Too many requests"}), 429
-    stop_download()
+    body = request.get_json(silent=True)
+    clear_queue = True
+    if isinstance(body, dict) and "clear_queue" in body:
+        if not isinstance(body["clear_queue"], bool):
+            return jsonify(
+                {"success": False, "message": "clear_queue must be a boolean"}
+            ), 400
+        clear_queue = body["clear_queue"]
+    stop_download(clear_queue=clear_queue)
     return jsonify({"success": True})
 
 
