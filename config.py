@@ -71,6 +71,7 @@ ALLOWED_CONFIG_KEYS = {
     "vpn_rotate_every_albums", "vpn_rotate_on_block",
     "stall_timeout_minutes", "yt_rate_limit_kbs",
     "download_window_start", "download_window_end",
+    "auto_backup_keep", "daily_summary_hour",
     "search_artist_source",
     "save_lyrics", "apply_replaygain",
     "explore_country", "explore_language",
@@ -280,6 +281,14 @@ def _parse_vpn_rotate_every(value):
 
 STALL_TIMEOUT_MAX = 1440
 RATE_LIMIT_MAX_KBS = 1_000_000
+AUTO_BACKUP_KEEP_MAX = 60
+
+
+def _parse_bounded_int(value, low, high):
+    number = _parse_int(value)
+    if not low <= number <= high:
+        raise ValueError(f"expected {low} to {high}")
+    return number
 _CLOCK_TIME_RE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 
 
@@ -397,6 +406,10 @@ def coerce_config_value(key, value):
             return _parse_vpn_rotate_every(value)
         if key == "stall_timeout_minutes":
             return _parse_stall_timeout(value)
+        if key == "auto_backup_keep":
+            return _parse_bounded_int(value, 0, AUTO_BACKUP_KEEP_MAX)
+        if key == "daily_summary_hour":
+            return _parse_bounded_int(value, 0, 23)
         if key == "yt_rate_limit_kbs":
             return _parse_rate_limit(value)
         if key in ("download_window_start", "download_window_end"):
@@ -524,6 +537,8 @@ def _env_config():
         "yt_rate_limit_kbs": _env_int("YT_RATE_LIMIT_KBS", 0),
         "download_window_start": os.getenv("DOWNLOAD_WINDOW_START", ""),
         "download_window_end": os.getenv("DOWNLOAD_WINDOW_END", ""),
+        "auto_backup_keep": _env_int("AUTO_BACKUP_KEEP", 0),
+        "daily_summary_hour": _env_int("DAILY_SUMMARY_HOUR", 9),
         "audio_normalize": _env_bool("AUDIO_NORMALIZE", False),
         # Write a synced .lrc lyrics sidecar (fetched from LRCLIB) next to
         # each downloaded track.

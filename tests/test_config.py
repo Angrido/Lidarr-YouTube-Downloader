@@ -500,6 +500,8 @@ def test_file_bool_strings_coerced(temp_config):
     ("yt_rate_limit_kbs", "2048", 2048),
     ("download_window_start", " 01:30 ", "01:30"),
     ("download_window_end", "", ""),
+    ("auto_backup_keep", "7", 7),
+    ("daily_summary_hour", 0, 0),
 ])
 def test_coerce_config_value_valid(key, raw, expected):
     assert config.coerce_config_value(key, raw) == expected
@@ -530,6 +532,8 @@ def test_coerce_config_value_valid(key, raw, expected):
     ("download_window_start", "24:00"),
     ("download_window_start", "7:00"),
     ("download_window_end", 700),
+    ("auto_backup_keep", 61),
+    ("daily_summary_hour", 24),
 ])
 def test_coerce_config_value_invalid(key, raw):
     with pytest.raises(ValueError):

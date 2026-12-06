@@ -493,6 +493,16 @@ def get_failed_tracks_for_retry(album_id):
     }
 
 
+def count_track_attempts_since(since):
+    row = db.get_db().execute(
+        "SELECT COALESCE(SUM(success = 1), 0), COALESCE(SUM(success = 0), 0)"
+        " FROM track_downloads INDEXED BY idx_track_dl_timestamp"
+        " WHERE timestamp >= ?",
+        (since,),
+    ).fetchone()
+    return row[0], row[1]
+
+
 def get_history_count_today():
     """Count distinct albums with successful tracks since midnight."""
     now = datetime.now()

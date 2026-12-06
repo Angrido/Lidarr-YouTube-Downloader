@@ -1559,3 +1559,18 @@ def test_include_album_brings_it_back():
     assert models.include_album(2) is True
     assert models.include_album(2) is False
     assert {a["id"] for a in models.get_cached_missing_albums_summary()} == {1, 2}
+
+
+def test_count_track_attempts_since():
+    import time
+
+    for n, success in enumerate((True, True, False)):
+        models.add_track_download(
+            album_id=1, album_title="A", artist_name="B",
+            track_title=f"T{n}", track_number=n + 1, success=success,
+            error_message="", youtube_url="", youtube_title="",
+            match_score=0, duration_seconds=0, album_path="",
+            lidarr_album_path="", cover_url="",
+        )
+    assert models.count_track_attempts_since(time.time() - 60) == (2, 1)
+    assert models.count_track_attempts_since(time.time() + 60) == (0, 0)

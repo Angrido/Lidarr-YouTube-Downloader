@@ -733,6 +733,14 @@ _V13_COLUMNS = (
 )
 
 
+def write_backup(dst_path):
+    dst = sqlite3.connect(dst_path)
+    try:
+        get_db().backup(dst)
+    finally:
+        dst.close()
+
+
 def _migrate_v13_to_v14(conn):
     conn.execute(_EXCLUDED_ALBUMS_DDL)
 

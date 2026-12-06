@@ -25,6 +25,13 @@
   in Lidarr. A toast offers *Undo*, and Settings › Library & metadata ›
   *Never download* lists the excluded albums with *Allow again*. Schema 14
   adds the `excluded_albums` table.
+- **Daily automatic backups** (Settings › Backup & restore,
+  `auto_backup_keep`): once a day the database is copied to
+  `/config/backups`, keeping the newest N copies. 0 = off (default).
+- **Daily summary notification** — tick *Daily summary* on any channel
+  (Telegram, Discord, Ntfy, Apprise) to get, once a day at
+  `daily_summary_hour` (9 by default), the tracks downloaded and failed in
+  the last 24 hours and the albums waiting in the queue.
 - `GET /api/debug/threads` (behind the login, when enabled) shows the
   stack of every thread and any album the watchdog is watching, to attach
   to a bug report.

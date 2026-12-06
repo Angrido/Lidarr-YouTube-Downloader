@@ -485,11 +485,7 @@ def api_backup_export():
     fd, tmp = tempfile.mkstemp(suffix=".db", dir=db_dir)
     os.close(fd)
     try:
-        dst = sqlite3.connect(tmp)
-        try:
-            db.get_db().backup(dst)
-        finally:
-            dst.close()
+        db.write_backup(tmp)
     except Exception as e:
         logger.error("Backup export failed: %s", e, exc_info=True)
         try:

@@ -42,6 +42,7 @@
     <label class="check-chip"><input type="checkbox" id="{{ prefix }}download_outcome" value="download_outcome"><span>{{ ico('check') }}Download success / partial</span></label>
     <label class="check-chip"><input type="checkbox" id="{{ prefix }}import_outcome" value="import_outcome"><span>{{ ico('check') }}Import success / partial</span></label>
     <label class="check-chip"><input type="checkbox" id="{{ prefix }}album_error" value="album_error"><span>{{ ico('check') }}Album error</span></label>
+    <label class="check-chip"><input type="checkbox" id="{{ prefix }}daily_summary" value="daily_summary"><span>{{ ico('check') }}Daily summary</span></label>
 </div>
 {% endmacro %}
 <head>
@@ -1185,6 +1186,14 @@
                             <p class="section-desc">Get told about downloads on Telegram, Discord, Ntfy or any service Apprise supports. A channel is enabled once its token, webhook, topic or URL is filled in.</p>
                         </div>
                         <div class="settings-group">
+                            <p class="ui-group-title">Daily summary</p>
+                            <div class="ui-group">
+                                {% call inline_row('dailySummaryHour', 'Send the daily summary at', 'Once a day: tracks downloaded and failed in the last 24 hours and the albums waiting in the queue (server time). Tick <strong>Daily summary</strong> on a channel below to receive it.', 'bell', 'info', err=true) %}
+                                <span class="num-field"><input type="number" class="ui-input ui-input-num" id="dailySummaryHour" value="9" min="0" max="23" step="1" inputmode="numeric" aria-describedby="dailySummaryHour-desc"><span class="num-unit" aria-hidden="true">h</span></span>
+                                {% endcall %}
+                            </div>
+                        </div>
+                        <div class="settings-group">
                             <p class="ui-group-title">Telegram</p>
                             <div class="ui-group">
                                 {% call stack_row('botToken', 'Bot token', 'Your Telegram Bot API token from @BotFather.', 'send', 'info') %}
@@ -1399,6 +1408,9 @@ SABnzbd client   → URL Base:  /api/sabnzbd/</pre>
                                 {% call inline_row('exportBackupRow', 'Back up database', 'Download a full backup of the app database — download history, logs, queue, banned URLs and playlist imports. Keep it safe to restore after a reset or on a new install. (Your <code>config.json</code> is exported separately, above.)', 'database', 'info', label_for=false, wrap=true) %}
                                 <button type="button" class="ui-btn ui-btn-secondary ui-btn-sm" onclick="exportBackup()">{{ ico('database') }}<span>Download backup (.db)</span></button>
                                 {% endcall %}
+                                {% call inline_row('autoBackupKeep', 'Daily automatic backups', 'Once a day the database is copied to <code>/config/backups</code>; this many copies are kept, the oldest deleted. 0 = off.', 'clock', 'teal', err=true) %}
+                                <span class="num-field"><input type="number" class="ui-input ui-input-num" id="autoBackupKeep" value="0" min="0" max="60" step="1" inputmode="numeric" aria-describedby="autoBackupKeep-desc"><span class="num-unit" aria-hidden="true"></span></span>
+                                {% endcall %}
                                 {% call stack_row('backupFileInput', 'Restore database', 'Upload a previously downloaded backup to <strong>replace</strong> the current database. The app restarts to apply it. Not available while a download is running.', 'history', 'danger', label_for=false) %}
                                 <label class="ui-dropzone" id="backupDropzone">
                                     <input type="file" id="backupFileInput" accept=".db,.sqlite,.sqlite3" aria-labelledby="backupFileInput-label" aria-describedby="backupFileInput-desc backupDropzoneSub" onchange="handleBackupImport(event)">
@@ -1559,7 +1571,7 @@ SABnzbd client   → URL Base:  /api/sabnzbd/</pre>
         }
 
         function setChecks(prefix, types) {
-            ['download_started', 'album_error'].forEach((type) => {
+            ['download_started', 'album_error', 'daily_summary'].forEach((type) => {
                 const cb = $(prefix + type);
                 if (cb) cb.checked = types.includes(type);
             });
@@ -1571,7 +1583,7 @@ SABnzbd client   → URL Base:  /api/sabnzbd/</pre>
 
         function readChecks(prefix) {
             const out = [];
-            ['download_started', 'album_error'].forEach((type) => {
+            ['download_started', 'album_error', 'daily_summary'].forEach((type) => {
                 const cb = $(prefix + type);
                 if (cb && cb.checked) out.push(type);
             });
@@ -1680,6 +1692,8 @@ SABnzbd client   → URL Base:  /api/sabnzbd/</pre>
             $('downloadWindowStart').value = conf.download_window_start || '';
             $('downloadWindowEnd').value = conf.download_window_end || '';
             $('ytRateLimit').value = conf.yt_rate_limit_kbs != null ? conf.yt_rate_limit_kbs : 0;
+            $('autoBackupKeep').value = conf.auto_backup_keep != null ? conf.auto_backup_keep : 0;
+            $('dailySummaryHour').value = conf.daily_summary_hour != null ? conf.daily_summary_hour : 9;
             $('dedupeMode').value = conf.dedupe_mode || 'log';
             $('dedupeSameAlbum').value = conf.dedupe_same_album || 'skip';
             setSwitch('dedupeCrossAlbumBtn', conf.dedupe_cross_album !== false);
@@ -1699,6 +1713,8 @@ SABnzbd client   → URL Base:  /api/sabnzbd/</pre>
                 download_window_start: $('downloadWindowStart').value,
                 download_window_end: $('downloadWindowEnd').value,
                 yt_rate_limit_kbs: parseInt($('ytRateLimit').value, 10) || 0,
+                auto_backup_keep: parseInt($('autoBackupKeep').value, 10) || 0,
+                daily_summary_hour: parseInt($('dailySummaryHour').value, 10) || 0,
                 dedupe_mode: $('dedupeMode').value || 'log',
                 dedupe_same_album: $('dedupeSameAlbum').value || 'skip',
                 dedupe_cross_album: $('dedupeCrossAlbumBtn').checked,
@@ -1818,6 +1834,8 @@ SABnzbd client   → URL Base:  /api/sabnzbd/</pre>
             maxTrackRetries: (v) => checkInt(v, 0, null),
             stallTimeoutMinutes: (v) => checkInt(v, 0, 1440),
             ytRateLimit: (v) => checkInt(v, 0, 1000000),
+            autoBackupKeep: (v) => checkInt(v, 0, 60),
+            dailySummaryHour: (v) => checkInt(v, 0, 23),
             downloadWindowEnd: (v) => (!v) !== (!$('downloadWindowStart').value) ? 'Set both times, or clear both.' : '',
             ytSleepRequests: (v) => checkInt(v, 0, 300),
             ytSleepInterval: (v) => checkInt(v, 0, 300),
