@@ -1526,3 +1526,36 @@ def test_history_total_matches_filtered_and_unfiltered_lists():
     partial = models.get_album_history(outcome="partial")
     assert partial["total"] == len(partial["items"]) == 1
     assert partial["counts"]["partial"] == 1
+
+
+# --- Excluded albums ---
+
+
+def _cache_two_albums():
+    models.upsert_missing_album(
+        {"id": 1, "title": "Keep", "artist": {"artistName": "A"}}, run_id=1,
+    )
+    models.upsert_missing_album(
+        {"id": 2, "title": "Skip", "artist": {"artistName": "B"}}, run_id=1,
+    )
+
+
+def test_excluded_album_leaves_library_index_and_queue():
+    _cache_two_albums()
+    models.enqueue_album(2)
+    assert {a["album_id"] for a in models.get_cached_album_index()} == {1, 2}
+    models.exclude_album(2, "Skip", "B")
+    assert [a["id"] for a in models.get_cached_missing_albums_summary()] == [1]
+    assert [a["album_id"] for a in models.get_cached_album_index()] == [1]
+    assert models.get_cached_album(2) is None
+    assert models.get_queue() == []
+    assert models.is_album_excluded(2)
+    assert [a["title"] for a in models.get_excluded_albums()] == ["Skip"]
+
+
+def test_include_album_brings_it_back():
+    _cache_two_albums()
+    models.exclude_album(2)
+    assert models.include_album(2) is True
+    assert models.include_album(2) is False
+    assert {a["id"] for a in models.get_cached_missing_albums_summary()} == {1, 2}

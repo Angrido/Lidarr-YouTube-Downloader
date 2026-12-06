@@ -1005,6 +1005,12 @@
                                 {% endcall %}
                             </div>
                         </div>
+                        <div class="settings-group" data-search-unit>
+                            <p class="ui-group-title" id="excludedAlbumsTitle">Never download</p>
+                            <div class="ui-group" id="excludedAlbums" role="list" aria-labelledby="excludedAlbumsTitle" aria-live="polite">
+                                <div class="ui-group-row" role="listitem"><p class="ui-group-row-desc">Loading…</p></div>
+                            </div>
+                        </div>
                     </section>
 
                     <section class="settings-section" id="sec-search" aria-labelledby="sec-search-title" data-section>
@@ -1473,6 +1479,7 @@ SABnzbd client   → URL Base:  /api/sabnzbd/</pre>
                 if (target) requestAnimationFrame(() => jumpToSection(target));
             });
             loadYtdlpVersion();
+            loadExcludedAlbums();
             loadAuthStatus();
             document.addEventListener('keydown', (e) => {
                 if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 's') {
@@ -1496,6 +1503,37 @@ SABnzbd client   → URL Base:  /api/sabnzbd/</pre>
 
         async function retryLoadConfig() {
             await UI.guard($('configRetryBtn'), loadConfig, 'Loading…');
+        }
+
+        async function loadExcludedAlbums() {
+            const box = $('excludedAlbums');
+            let albums;
+            try {
+                albums = await UI.fetchJSON('/api/albums/excluded');
+            } catch (e) {
+                box.innerHTML = '<div class="ui-group-row" role="listitem"><p class="ui-group-row-desc">Could not load the excluded albums.</p></div>';
+                return;
+            }
+            if (!albums.length) {
+                box.innerHTML = '<div class="ui-group-row" role="listitem"><p class="ui-group-row-desc">No excluded albums. Use <strong>Never download</strong> in an album&#39;s track list in the Library to keep it out of the Library, the scheduler and Lidarr&#39;s searches here.</p></div>';
+                return;
+            }
+            box.innerHTML = albums.map((a) => `<div class="ui-group-row" role="listitem">
+                <div class="ui-group-row-text"><span class="ui-group-row-title bidi">${UI.escape(a.title || 'Album ' + a.album_id)}</span><p class="ui-group-row-desc bidi">${UI.escape(a.artist_name || '')}</p></div>
+                <div class="ui-group-row-control"><button type="button" class="ui-btn ui-btn-tinted ui-btn-sm" data-include="${Number(a.album_id)}">Allow again<span class="sr-only">: ${UI.escape(a.title || '')}</span></button></div>
+            </div>`).join('');
+            box.querySelectorAll('[data-include]').forEach((btn) => {
+                btn.addEventListener('click', () => UI.guard(btn, async () => {
+                    try {
+                        const res = await fetch('/api/albums/' + btn.dataset.include + '/include', { method: 'POST' });
+                        if (!res.ok) throw new Error('Server returned ' + res.status);
+                        UI.toast('The album is back in the Library', { type: 'success' });
+                        await loadExcludedAlbums();
+                    } catch (e) {
+                        UI.toast('Could not allow the album again: ' + e.message, { type: 'error' });
+                    }
+                }));
+            });
         }
 
         async function loadConfig() {

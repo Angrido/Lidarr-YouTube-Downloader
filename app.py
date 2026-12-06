@@ -883,6 +883,35 @@ def api_missing_albums():
     return jsonify(get_missing_albums())
 
 
+@app.route("/api/albums/excluded")
+def api_excluded_albums():
+    return jsonify(models.get_excluded_albums())
+
+
+@app.route("/api/albums/<int:album_id>/exclude", methods=["POST"])
+def api_exclude_album(album_id):
+    if models.is_album_excluded(album_id):
+        return jsonify({"success": False, "message": "Already excluded"}), 409
+    album = models.get_cached_album(album_id)
+    if not album:
+        return jsonify({"success": False, "message": "Album not found"}), 404
+    with queue_lock:
+        downloading = download_process.get("album_id") == album_id
+    if downloading:
+        return jsonify(
+            {"success": False, "message": "The album is downloading now"}
+        ), 409
+    models.exclude_album(album_id, album["title"], album["artist_name"])
+    return jsonify({"success": True})
+
+
+@app.route("/api/albums/<int:album_id>/include", methods=["POST"])
+def api_include_album(album_id):
+    if not models.include_album(album_id):
+        return jsonify({"success": False, "message": "Not excluded"}), 404
+    return jsonify({"success": True})
+
+
 @app.route("/api/sync/status")
 def api_sync_status():
     state = models.get_sync_state()

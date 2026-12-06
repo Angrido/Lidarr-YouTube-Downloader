@@ -4,11 +4,11 @@
 
 ### Database
 
-State is stored in SQLite at `/config/lidarr-downloader.db`. Tables: `schema_version`, `track_downloads`, `download_logs`, `download_queue`, `banned_urls`, `candidate_attempts`, `missing_albums_cache`, `sync_state`, `download_client_jobs`, `album_source_hints`.
+State is stored in SQLite at `/config/lidarr-downloader.db`. Tables: `schema_version`, `track_downloads`, `download_logs`, `download_queue`, `banned_urls`, `candidate_attempts`, `missing_albums_cache`, `sync_state`, `download_client_jobs`, `album_source_hints`, `excluded_albums`.
 
 **`album_id` id space:** a positive `album_id` is a real Lidarr album id. YouTube playlist imports have no Lidarr album, so each import is assigned a **unique negative `album_id`** (`models.next_playlist_album_id()`), keeping its tracks distinct in the history / failed-track retry views. This negative space is disjoint from Lidarr's and must never be joined to Lidarr or sent to the Lidarr API (e.g. `download_client.py` assumes positive ids). Retry resolves a negative id's context from the stored `track_downloads` row instead of Lidarr.
 
-Current schema version: **13**. Migrations:
+Current schema version: **14**. Migrations:
 - V1→V2: Replaced `download_history` + `failed_tracks` with `track_downloads` (per-track download records with YouTube URL, match score, duration, album/track metadata).
 - V2→V3: Added AcoustID fingerprint columns to `track_downloads` (`acoustid_fingerprint_id`, `acoustid_score`, `acoustid_recording_id`, `acoustid_recording_title`).
 - V3→V4: Added `banned_urls` table for tracking banned YouTube URLs per album/track.
@@ -22,6 +22,7 @@ Current schema version: **13**. Migrations:
 - V11→V12: Added `album_source_hints` (`album_id` → YT Music `playlist_id` + `browse_id`), written when Explore adds an album so `process_album_download` downloads from that album playlist instead of searching for it. Positive `album_id`s only.
 
 - V12→V13: Added `recording_id`, `video_id`, `file_path`, `file_size`, `reused_from` to `track_downloads` plus partial indexes on `recording_id` / `video_id`, and backfilled the successes (`recording_id` from `acoustid_recording_id`, `video_id` from the URL; ~1.2 s on a 58 k-success database, safe to run twice). `recording_id` is the MusicBrainz recording the track stands for (what Lidarr expects for new rows), `reused_from` the `track_downloads.id` a copied file came from (0 = downloaded).
+- V13→V14: Added `excluded_albums` (`album_id` → `title`, `artist_name`, `excluded_at`), the albums the user marked *Never download*. `models.get_cached_missing_albums_summary()` (Library + scheduler), `get_cached_album_index()` and `get_cached_album()` (Newznab feed / search / grab) leave them out, and excluding one dequeues it. Routes: `GET /api/albums/excluded`, `POST /api/albums/<id>/exclude` (404 not in the cache, 409 already excluded or downloading now), `POST /api/albums/<id>/include` (404 when not excluded). Positive `album_id`s only.
 
 **Retention:** after each successful Lidarr sync, `lidarr_sync._prune_old_history()` calls `models.prune_old_records()` with a cutoff of `HISTORY_RETENTION_DAYS` (90), or the retry cooldown if longer. `download_logs` and `candidate_attempts` go by age; a `track_downloads` row goes only when it is a failure a later success of the same track superseded — the remaining rows drive the backoff, and successes are how playlist watch and artist import know what is already imported, so never prune those by age.
 

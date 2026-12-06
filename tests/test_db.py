@@ -603,9 +603,10 @@ def test_fresh_install_reaches_current_schema_with_hints_table(temp_db):
     versions = [r[0] for r in conn.execute(
         "SELECT version FROM schema_version ORDER BY version"
     )]
-    assert versions[-1] == SCHEMA_VERSION == 13
+    assert versions[-1] == SCHEMA_VERSION == 14
     assert 12 in versions
     assert 13 in versions
+    assert "excluded_albums" in tables
 
 
 def test_ensure_current_tables_recreates_missing_hints_table(temp_db):
@@ -624,7 +625,7 @@ def _v12_track_downloads(temp_db):
     """A schema-12 database holding a few rows to backfill."""
     init_db()
     conn = get_db()
-    conn.execute("DELETE FROM schema_version WHERE version = 13")
+    conn.execute("DELETE FROM schema_version WHERE version >= 13")
     conn.execute("DROP INDEX IF EXISTS idx_track_dl_recording_id")
     conn.execute("DROP INDEX IF EXISTS idx_track_dl_video_id")
     for col in ("recording_id", "video_id", "file_path", "file_size",
@@ -964,3 +965,15 @@ def test_the_lock_report_is_rate_limited(temp_db, caplog, monkeypatch):
 def test_the_wal_file_is_cut_back_after_a_checkpoint(temp_db):
     init_db()
     assert get_db().execute("PRAGMA journal_size_limit").fetchone()[0] == 64 * 1024 * 1024
+
+
+def test_v13_to_v14_adds_excluded_albums_and_is_idempotent(temp_db):
+    import db as db_mod
+
+    init_db()
+    conn = get_db()
+    conn.execute("DROP TABLE excluded_albums")
+    db_mod._migrate_v13_to_v14(conn)
+    conn.execute("INSERT INTO excluded_albums (album_id) VALUES (3)")
+    db_mod._migrate_v13_to_v14(conn)
+    assert conn.execute("SELECT album_id FROM excluded_albums").fetchall()[0][0] == 3

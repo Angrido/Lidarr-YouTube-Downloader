@@ -287,6 +287,53 @@ class TestStatsRoute:
         assert data["in_queue"] == 2
 
 
+class TestExcludedAlbumsRoutes:
+    @staticmethod
+    def _cache(models):
+        models.upsert_missing_album(
+            {"id": 5, "title": "Album", "artist": {"artistName": "Artist"}},
+            run_id=1,
+        )
+
+    def test_exclude_then_include(self, client):
+        import models
+
+        self._cache(models)
+        resp = client.post("/api/albums/5/exclude")
+        assert resp.status_code == 200
+        assert client.get("/api/missing-albums").get_json() == []
+        listed = client.get("/api/albums/excluded").get_json()
+        assert [(a["album_id"], a["title"], a["artist_name"]) for a in listed] == [
+            (5, "Album", "Artist"),
+        ]
+        assert client.post("/api/albums/5/include").status_code == 200
+        assert [a["id"] for a in client.get("/api/missing-albums").get_json()] == [5]
+
+    def test_exclude_twice_conflicts(self, client):
+        import models
+
+        self._cache(models)
+        client.post("/api/albums/5/exclude")
+        assert client.post("/api/albums/5/exclude").status_code == 409
+
+    def test_exclude_unknown_album_is_404(self, client):
+        assert client.post("/api/albums/404/exclude").status_code == 404
+
+    def test_exclude_the_downloading_album_conflicts(self, client):
+        import models
+        import processing
+
+        self._cache(models)
+        processing.download_process["album_id"] = 5
+        try:
+            assert client.post("/api/albums/5/exclude").status_code == 409
+        finally:
+            processing.download_process["album_id"] = None
+
+    def test_include_an_album_not_excluded_is_404(self, client):
+        assert client.post("/api/albums/5/include").status_code == 404
+
+
 class TestDebugThreadsRoute:
     def test_lists_thread_stacks(self, client):
         resp = client.get("/api/debug/threads")

@@ -19,6 +19,12 @@
 - **Speed limit per track** (Settings › YouTube access › Request pacing,
   `yt_rate_limit_kbs`): caps each track's download speed in KB/s so the
   rest of the network keeps its bandwidth. 0 = no limit (default).
+- **Never download an album** — the track list of an album in the Library
+  has *Never download*: the album leaves the Library, the queue, the
+  scheduler and the Newznab feed Lidarr searches, while staying monitored
+  in Lidarr. A toast offers *Undo*, and Settings › Library & metadata ›
+  *Never download* lists the excluded albums with *Allow again*. Schema 14
+  adds the `excluded_albums` table.
 - `GET /api/debug/threads` (behind the login, when enabled) shows the
   stack of every thread and any album the watchdog is watching, to attach
   to a bug report.

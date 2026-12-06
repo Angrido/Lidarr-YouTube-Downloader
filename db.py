@@ -11,7 +11,7 @@ import traceback
 logger = logging.getLogger(__name__)
 
 DB_PATH = "/config/lidarr-downloader.db"
-SCHEMA_VERSION = 13
+SCHEMA_VERSION = 14
 
 # Tables a database must already hold at a given schema version (table →
 # version that introduced it). Migrations ALTER them and startup reads them,
@@ -37,6 +37,15 @@ _DOWNLOAD_CLIENT_JOBS_DDL = """
             error TEXT DEFAULT '',
             added_ts REAL DEFAULT 0,
             completed_ts REAL
+        )
+"""
+
+_EXCLUDED_ALBUMS_DDL = """
+        CREATE TABLE IF NOT EXISTS excluded_albums (
+            album_id INTEGER PRIMARY KEY,
+            title TEXT DEFAULT '',
+            artist_name TEXT DEFAULT '',
+            excluded_at REAL NOT NULL DEFAULT 0
         )
 """
 
@@ -423,6 +432,7 @@ def _ensure_current_tables(conn):
     """)
     conn.execute(_DOWNLOAD_CLIENT_JOBS_DDL)
     conn.execute(_ALBUM_SOURCE_HINTS_DDL)
+    conn.execute(_EXCLUDED_ALBUMS_DDL)
     conn.commit()
 
 
@@ -723,6 +733,10 @@ _V13_COLUMNS = (
 )
 
 
+def _migrate_v13_to_v14(conn):
+    conn.execute(_EXCLUDED_ALBUMS_DDL)
+
+
 def _migrate_v12_to_v13(conn):
     """Identify each stored track so the same one is never fetched twice.
 
@@ -783,6 +797,7 @@ def _run_migrations(conn, current_version):
         11: _migrate_v10_to_v11,
         12: _migrate_v11_to_v12,
         13: _migrate_v12_to_v13,
+        14: _migrate_v13_to_v14,
     }
     pending = [v for v in sorted(migrations) if current_version < v]
     if pending:
