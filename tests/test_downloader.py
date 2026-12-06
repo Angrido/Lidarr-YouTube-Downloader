@@ -74,6 +74,19 @@ def test_build_common_opts_sleep_never_negative_or_inverted():
     assert opts["max_sleep_interval"] == 8
 
 
+def test_build_common_opts_rate_limit():
+    cfg = {
+        "yt_retries": 3, "yt_fragment_retries": 3, "yt_sleep_requests": 0,
+        "yt_sleep_interval": 0, "yt_max_sleep_interval": 1,
+        "yt_force_ipv4": False,
+    }
+    with patch("downloader.load_config", return_value=cfg):
+        assert "ratelimit" not in _build_common_opts()
+    cfg["yt_rate_limit_kbs"] = 500
+    with patch("downloader.load_config", return_value=cfg):
+        assert _build_common_opts()["ratelimit"] == 500 * 1024
+
+
 def test_build_common_opts_no_po_token():
     cfg = {
         "yt_retries": 3, "yt_fragment_retries": 3, "yt_sleep_requests": 0,

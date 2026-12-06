@@ -4135,3 +4135,17 @@ class TestStallWatchdog:
         processing.check_stalled_downloads(now=0)
         processing.check_stalled_downloads(now=10 * self.LIMIT)
         assert state["stop"] is False
+
+
+def test_outside_the_download_hours_holds_automatic_downloads(monkeypatch):
+    import processing
+
+    monkeypatch.setattr(
+        processing, "load_config",
+        lambda: {"download_window_start": "01:00",
+                 "download_window_end": "07:00"},
+    )
+    monkeypatch.setattr(processing, "outside_download_window", lambda cfg: True)
+    assert processing.automatic_downloads_held() is True
+    monkeypatch.setattr(processing, "outside_download_window", lambda cfg: False)
+    assert processing.automatic_downloads_held() is False

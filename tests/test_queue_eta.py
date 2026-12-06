@@ -256,13 +256,20 @@ class TestState:
         out = queue_eta.estimate(NOW, cfg={})
         assert out["state"] == "ok"
         assert out["held"] == {"paused": False, "restarting": False,
-                               "vpn_rotating": False}
+                               "outside_window": False, "vpn_rotating": False}
 
     def test_paused_still_gives_the_time_left_once_resumed(self):
         self.busy_queue()
         out = queue_eta.estimate(NOW, cfg={"queue_paused": True})
         assert out["state"] == "paused"
         assert out["eta"]["seconds"] is not None
+
+    def test_outside_the_download_hours(self, monkeypatch):
+        self.busy_queue()
+        monkeypatch.setattr(
+            queue_eta, "outside_download_window", lambda cfg: True,
+        )
+        assert queue_eta.estimate(NOW, cfg={})["state"] == "outside_window"
 
     def test_vpn_rotating(self, monkeypatch):
         self.busy_queue()

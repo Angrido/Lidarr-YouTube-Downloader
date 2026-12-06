@@ -65,6 +65,12 @@ const tests = {
     assert.ok(d.headline.startsWith("Queue paused — about 21–40 days left"), d.headline);
     assert.ok(!d.detail.includes("around"), d.detail);
   },
+  "outside the download hours waits quietly"() {
+    const d = describe(data({ state: "outside_window" }), OPTS);
+    assert.strictEqual(d.icon, "clock");
+    assert.strictEqual(d.tone, "info");
+    assert.strictEqual(d.short, "Waiting for download hours");
+  },
   "VPN states warn"() {
     const rot = describe(data({ state: "vpn_rotating" }), OPTS);
     assert.strictEqual(rot.tone, "warning");

@@ -60,6 +60,7 @@ from notifications import (
 from utils import (
     BaseNotMountedError,
     makedirs_safe,
+    outside_download_window,
     relax_dir_permissions,
     sanitize_filename,
     set_permissions,
@@ -109,9 +110,11 @@ def automatic_downloads_held():
     The queue is paused, a restart is pending, or the VPN is being restarted
     to get a new IP (a download started now would lose its connection).
     """
+    cfg = load_config()
     return (
         restart_pending.is_set()
-        or bool(load_config().get("queue_paused"))
+        or bool(cfg.get("queue_paused"))
+        or outside_download_window(cfg)
         or vpn.rotating()
     )
 

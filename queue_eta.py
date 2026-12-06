@@ -26,6 +26,7 @@ import time
 import models
 import vpn
 from config import load_config
+from utils import outside_download_window
 
 HOUR = 3600
 # Window name -> hours. The 24 h pace is the central value.
@@ -187,6 +188,7 @@ def _held(cfg, restarting):
     return {
         "paused": bool(cfg.get("queue_paused")),
         "restarting": bool(restarting),
+        "outside_window": outside_download_window(cfg),
         "vpn_rotating": vpn.rotating() or vpn.block_pending(cfg),
     }
 
@@ -194,7 +196,8 @@ def _held(cfg, restarting):
 def estimate(now=None, cfg=None, restarting=False):
     """``compute()`` (cached) plus the state the queue is in right now.
 
-    ``state`` is one of ``empty``, ``restarting``, ``paused``, ``vpn_rotating``,
+    ``state`` is one of ``empty``, ``restarting``, ``paused``,
+    ``outside_window``, ``vpn_rotating``,
     ``insufficient_data`` or ``ok``. The interval is still
     given while held, as the time left once it runs again.
     """
@@ -209,7 +212,8 @@ def estimate(now=None, cfg=None, restarting=False):
     if not core["queue"]["albums"]:
         state = "empty"
     else:
-        state = next((k for k in ("restarting", "paused", "vpn_rotating")
+        state = next((k for k in ("restarting", "paused", "outside_window",
+                                "vpn_rotating")
                       if held[k]), None)
         if state is None:
             state = "ok" if core["eta"] else "insufficient_data"

@@ -11,6 +11,14 @@
   inside a network read or ffmpeg cannot be interrupted) the album leaves
   the queue and the app restarts itself, so the next album starts instead of
   the queue waiting for a manual restart.
+- **Download hours** (Settings › Automation): queued albums only start
+  between two times you choose (server time, past midnight allowed, e.g.
+  23:00–06:00); an album already downloading finishes. The queue's
+  time-left line says it is waiting for the download hours. Empty = any
+  time (default).
+- **Speed limit per track** (Settings › YouTube access › Request pacing,
+  `yt_rate_limit_kbs`): caps each track's download speed in KB/s so the
+  rest of the network keeps its bandwidth. 0 = no limit (default).
 - `GET /api/debug/threads` (behind the login, when enabled) shows the
   stack of every thread and any album the watchdog is watching, to attach
   to a bug report.

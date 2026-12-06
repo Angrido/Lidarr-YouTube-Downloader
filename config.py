@@ -69,7 +69,8 @@ ALLOWED_CONFIG_KEYS = {
     "playlist_to_library", "queue_paused",
     "vpn_proxy_url", "gluetun_control_url", "gluetun_api_key",
     "vpn_rotate_every_albums", "vpn_rotate_on_block",
-    "stall_timeout_minutes",
+    "stall_timeout_minutes", "yt_rate_limit_kbs",
+    "download_window_start", "download_window_end",
     "search_artist_source",
     "save_lyrics", "apply_replaygain",
     "explore_country", "explore_language",
@@ -124,7 +125,7 @@ INT_CONFIG_KEYS = frozenset({
     "concurrent_tracks", "yt_retries", "yt_fragment_retries",
     "yt_sleep_requests", "yt_sleep_interval", "yt_max_sleep_interval",
     "download_client_concurrent_albums", "max_track_retries",
-    "vpn_rotate_every_albums",
+    "vpn_rotate_every_albums", "yt_rate_limit_kbs",
 })
 
 FLOAT_CONFIG_KEYS = frozenset({
@@ -278,6 +279,24 @@ def _parse_vpn_rotate_every(value):
 
 
 STALL_TIMEOUT_MAX = 1440
+RATE_LIMIT_MAX_KBS = 1_000_000
+_CLOCK_TIME_RE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
+
+
+def _parse_rate_limit(value):
+    number = _parse_int(value)
+    if not 0 <= number <= RATE_LIMIT_MAX_KBS:
+        raise ValueError(f"expected 0 to {RATE_LIMIT_MAX_KBS}")
+    return number
+
+
+def _parse_clock_time(value):
+    if not isinstance(value, str):
+        raise ValueError("expected a time as HH:MM")
+    value = value.strip()
+    if value and not _CLOCK_TIME_RE.match(value):
+        raise ValueError("expected a time as HH:MM")
+    return value
 
 
 def _parse_stall_timeout(value):
@@ -378,6 +397,10 @@ def coerce_config_value(key, value):
             return _parse_vpn_rotate_every(value)
         if key == "stall_timeout_minutes":
             return _parse_stall_timeout(value)
+        if key == "yt_rate_limit_kbs":
+            return _parse_rate_limit(value)
+        if key in ("download_window_start", "download_window_end"):
+            return _parse_clock_time(value)
         if key == "ui_accent":
             return _parse_ui_accent(value)
         if key == "ui_aura_mode":
@@ -498,6 +521,9 @@ def _env_config():
         "vpn_rotate_every_albums": 0,
         "vpn_rotate_on_block": True,
         "stall_timeout_minutes": _env_int("STALL_TIMEOUT_MINUTES", 30),
+        "yt_rate_limit_kbs": _env_int("YT_RATE_LIMIT_KBS", 0),
+        "download_window_start": os.getenv("DOWNLOAD_WINDOW_START", ""),
+        "download_window_end": os.getenv("DOWNLOAD_WINDOW_END", ""),
         "audio_normalize": _env_bool("AUDIO_NORMALIZE", False),
         # Write a synced .lrc lyrics sidecar (fetched from LRCLIB) next to
         # each downloaded track.

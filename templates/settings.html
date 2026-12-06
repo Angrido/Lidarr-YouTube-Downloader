@@ -859,6 +859,17 @@
                             </div>
                         </div>
                         <div class="settings-group">
+                            <p class="ui-group-title">Download hours</p>
+                            <div class="ui-group">
+                                {% call inline_row('downloadWindowStart', 'Start downloading at', 'Queued albums only start between these two times (server time); an album already downloading finishes. The end can be past midnight, e.g. 01:00 to 07:00 or 23:00 to 06:00. Leave both empty to download at any time.', 'clock', 'info', err=true) %}
+                                <input type="time" class="ui-input ui-input-num" id="downloadWindowStart" aria-describedby="downloadWindowStart-desc">
+                                {% endcall %}
+                                {% call inline_row('downloadWindowEnd', 'Stop starting albums at', 'No new album starts from this time until the start time.', 'pause', 'warning', err=true) %}
+                                <input type="time" class="ui-input ui-input-num" id="downloadWindowEnd" aria-describedby="downloadWindowEnd-desc">
+                                {% endcall %}
+                            </div>
+                        </div>
+                        <div class="settings-group">
                             <p class="ui-group-title">Failing tracks</p>
                             <div class="ui-group">
                                 {{ switch_row('trackRetryBackoffBtn', 'Back off failing tracks', 'A track that keeps failing (e.g. a song that simply isn&#39;t on YouTube) waits twice as long after each failure instead of being retried every cycle forever &mdash; capped at 30 days, so it is still found if it appears later. Turn off to retry every run.', 'gauge', 'warning') }}
@@ -1088,6 +1099,9 @@
                                 {% endcall %}
                                 {% call inline_row('ytMaxSleepInterval', 'Pause before each download — max', 'Upper end of the random pause. Equal to the minimum for a fixed pause.', 'pause', 'warning', err=true) %}
                                 <span class="num-field"><input type="number" class="ui-input ui-input-num" id="ytMaxSleepInterval" value="5" min="0" max="300" step="1" inputmode="numeric" aria-describedby="ytMaxSleepInterval-desc"><span class="num-unit" aria-hidden="true">s</span></span>
+                                {% endcall %}
+                                {% call inline_row('ytRateLimit', 'Speed limit per track', 'Caps how fast each track downloads, to leave bandwidth for the rest of your network. With several tracks in parallel the total is this times the number of tracks. 0 = no limit.', 'gauge', 'teal', err=true) %}
+                                <span class="num-field"><input type="number" class="ui-input ui-input-num" id="ytRateLimit" value="0" min="0" max="1000000" step="100" inputmode="numeric" aria-describedby="ytRateLimit-desc"><span class="num-unit" aria-hidden="true">KB/s</span></span>
                                 {% endcall %}
                             </div>
                         </div>
@@ -1625,6 +1639,9 @@ SABnzbd client   → URL Base:  /api/sabnzbd/</pre>
             setSwitch('syncPartialAlbumsBtn', conf.sync_partial_albums === true);
             $('maxTrackRetries').value = conf.max_track_retries != null ? conf.max_track_retries : 0;
             $('stallTimeoutMinutes').value = conf.stall_timeout_minutes != null ? conf.stall_timeout_minutes : 30;
+            $('downloadWindowStart').value = conf.download_window_start || '';
+            $('downloadWindowEnd').value = conf.download_window_end || '';
+            $('ytRateLimit').value = conf.yt_rate_limit_kbs != null ? conf.yt_rate_limit_kbs : 0;
             $('dedupeMode').value = conf.dedupe_mode || 'log';
             $('dedupeSameAlbum').value = conf.dedupe_same_album || 'skip';
             setSwitch('dedupeCrossAlbumBtn', conf.dedupe_cross_album !== false);
@@ -1641,6 +1658,9 @@ SABnzbd client   → URL Base:  /api/sabnzbd/</pre>
                 sync_partial_albums: $('syncPartialAlbumsBtn').checked,
                 max_track_retries: parseInt($('maxTrackRetries').value, 10) || 0,
                 stall_timeout_minutes: parseInt($('stallTimeoutMinutes').value, 10) || 0,
+                download_window_start: $('downloadWindowStart').value,
+                download_window_end: $('downloadWindowEnd').value,
+                yt_rate_limit_kbs: parseInt($('ytRateLimit').value, 10) || 0,
                 dedupe_mode: $('dedupeMode').value || 'log',
                 dedupe_same_album: $('dedupeSameAlbum').value || 'skip',
                 dedupe_cross_album: $('dedupeCrossAlbumBtn').checked,
@@ -1759,6 +1779,8 @@ SABnzbd client   → URL Base:  /api/sabnzbd/</pre>
             schedulerRetryAfterHours: (v) => checkNum(v, 0, null),
             maxTrackRetries: (v) => checkInt(v, 0, null),
             stallTimeoutMinutes: (v) => checkInt(v, 0, 1440),
+            ytRateLimit: (v) => checkInt(v, 0, 1000000),
+            downloadWindowEnd: (v) => (!v) !== (!$('downloadWindowStart').value) ? 'Set both times, or clear both.' : '',
             ytSleepRequests: (v) => checkInt(v, 0, 300),
             ytSleepInterval: (v) => checkInt(v, 0, 300),
             ytMaxSleepInterval: (v) => checkInt(v, 0, 300)
