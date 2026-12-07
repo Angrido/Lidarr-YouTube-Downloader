@@ -799,6 +799,8 @@ def process_album_download(
                 album_id, album_title, artist_name, tracks, deferred,
                 album_path,
             )
+            if all(t.get("hasFile") for t in tracks):
+                models.remove_missing_album(album_id)
             if not client_grab:
                 lidarr_request_with_retry(
                     "command",

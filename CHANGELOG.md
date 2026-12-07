@@ -239,6 +239,11 @@
   an extra `untitled` subfolder and showed as *Unknown Album* while
   downloading. It now lands in `<download path>/<playlist name>/` and the
   now-downloading card shows the playlist name.
+- **Complete albums leave the Library** — an album Lidarr already has in
+  full (every track *In library*) could stay in the missing list and be
+  queued again until the next sync noticed. When its queue run finds
+  nothing to download because every track is in Lidarr, it is now removed
+  from the list straight away.
 - **Track deletion stays inside your folders** — deleting a track from the
   history only removes files under the configured download and library
   folders (symlinks resolved), and `audio_format` is limited to the formats

@@ -2835,6 +2835,62 @@ class TestDeferredAlbumSkipsNetworkWork:
         assert calls == []
         assert "download_skipped" in logs
 
+    def test_complete_album_leaves_the_missing_list(
+        self, tmp_path, monkeypatch,
+    ):
+        import processing
+        calls, logs = [], []
+        self._wire(monkeypatch, tmp_path, calls, logs)
+        album = self._album()
+        album["tracks"] = [
+            {"title": "Song", "trackNumber": 1, "hasFile": True},
+            {"title": "Other", "trackNumber": 2, "hasFile": True},
+        ]
+        monkeypatch.setattr(
+            processing, "lidarr_request", lambda *a, **k: album,
+        )
+        monkeypatch.setattr(
+            processing, "load_config",
+            lambda: {"track_retry_backoff": True, "max_track_retries": 0,
+                     "scheduler_retry_after_hours": 24, "audio_format": "mp3"},
+        )
+        models.upsert_missing_album({
+            "id": 77, "title": "Album",
+            "statistics": {"trackCount": 2, "trackFileCount": 0},
+        }, run_id=1)
+        models.upsert_missing_album({
+            "id": 78, "title": "Other album",
+            "statistics": {"trackCount": 2, "trackFileCount": 0},
+        }, run_id=1)
+        result = processing.process_album_download(77)
+        assert result["message"] == "Skipped"
+        assert [
+            a["id"] for a in models.get_cached_missing_albums_summary()
+        ] == [78]
+
+    def test_backing_off_album_stays_in_the_missing_list(
+        self, tmp_path, monkeypatch,
+    ):
+        import time as _t
+        import processing
+        for _ in range(4):
+            _add_attempt(77, "Song", False, ts=_t.time() - 3600)
+        calls, logs = [], []
+        self._wire(monkeypatch, tmp_path, calls, logs)
+        monkeypatch.setattr(
+            processing, "load_config",
+            lambda: {"track_retry_backoff": True, "max_track_retries": 0,
+                     "scheduler_retry_after_hours": 24, "audio_format": "mp3"},
+        )
+        models.upsert_missing_album({
+            "id": 77, "title": "Album",
+            "statistics": {"trackCount": 1, "trackFileCount": 0},
+        }, run_id=1)
+        processing.process_album_download(77)
+        assert [
+            a["id"] for a in models.get_cached_missing_albums_summary()
+        ] == [77]
+
     def test_forced_add_bypasses_the_backoff(self, tmp_path, monkeypatch):
         import time as _t
         import processing
