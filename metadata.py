@@ -64,6 +64,46 @@ def _disc_position(track_info, album_info):
     return disc, max(discs)
 
 
+def _positive_int(value):
+    try:
+        number = int(value)
+    except (TypeError, ValueError):
+        return 0
+    return number if number > 0 else 0
+
+
+def _track_total(track_info, album_info):
+    """The track total for the TRCK / trkn / tracknumber tag.
+
+    Lidarr's album resource has no ``trackCount`` of its own (the count is
+    in ``statistics`` and on each release), so reading only that key wrote
+    "N/0" on every file taken from a Lidarr album. An explicit
+    ``trackCount`` (the other download paths set one) still wins; otherwise
+    it is the number of tracks on this track's disc, then the monitored
+    release's count, then ``statistics``.
+    """
+    explicit = _positive_int(album_info.get("trackCount"))
+    if explicit:
+        return explicit
+    tracks = album_info.get("tracks") or ()
+    disc = _positive_int(track_info.get("mediumNumber"))
+    on_disc = [
+        t for t in tracks
+        if not disc or _positive_int(t.get("mediumNumber")) in (0, disc)
+    ]
+    if on_disc:
+        return len(on_disc)
+    release = get_monitored_release(album_info)
+    if isinstance(release, dict) and _positive_int(release.get("trackCount")):
+        return _positive_int(release.get("trackCount"))
+    stats = album_info.get("statistics")
+    return _positive_int(stats.get("trackCount")) if isinstance(stats, dict) else 0
+
+
+def _track_artist(track_info, album_info):
+    return track_info.get("trackArtist") or album_info["artist"]["artistName"]
+
+
 def tag_mp3(file_path, track_info, album_info, cover_data):
     """Apply ID3 tags to an MP3 file including MusicBrainz metadata.
 
@@ -90,7 +130,7 @@ def tag_mp3(file_path, track_info, album_info, cover_data):
 
         audio.tags.add(TIT2(encoding=3, text=track_info["title"]))
         audio.tags.add(
-            TPE1(encoding=3, text=album_info["artist"]["artistName"])
+            TPE1(encoding=3, text=_track_artist(track_info, album_info))
         )
         audio.tags.add(
             TPE2(encoding=3, text=album_info["artist"]["artistName"])
@@ -108,7 +148,7 @@ def tag_mp3(file_path, track_info, album_info, cover_data):
             audio.tags.add(
                 TRCK(
                     encoding=3,
-                    text=f"{t_num}/{album_info.get('trackCount') or 0}",
+                    text=f"{t_num}/{_track_total(track_info, album_info)}",
                 )
             )
         except (ValueError, KeyError):
@@ -151,14 +191,14 @@ def tag_opus(file_path, track_info, album_info, cover_data):
         audio = OggOpus(file_path)
 
         audio["title"] = [track_info["title"]]
-        audio["artist"] = [album_info["artist"]["artistName"]]
+        audio["artist"] = [_track_artist(track_info, album_info)]
         audio["albumartist"] = [album_info["artist"]["artistName"]]
         audio["album"] = [album_info["title"]]
         audio["date"] = [str(album_info.get("releaseDate") or "")[:4]]
 
         try:
             t_num = int(track_info["trackNumber"])
-            total = album_info.get("trackCount") or 0
+            total = _track_total(track_info, album_info)
             audio["tracknumber"] = [f"{t_num}/{total}"]
         except (ValueError, KeyError):
             pass
@@ -212,14 +252,14 @@ def tag_m4a(file_path, track_info, album_info, cover_data):
         audio = MP4(file_path)
 
         audio["\xa9nam"] = [track_info["title"]]
-        audio["\xa9ART"] = [album_info["artist"]["artistName"]]
+        audio["\xa9ART"] = [_track_artist(track_info, album_info)]
         audio["aART"] = [album_info["artist"]["artistName"]]
         audio["\xa9alb"] = [album_info["title"]]
         audio["\xa9day"] = [str(album_info.get("releaseDate") or "")[:4]]
 
         try:
             t_num = int(track_info["trackNumber"])
-            total = album_info.get("trackCount") or 0
+            total = _track_total(track_info, album_info)
             audio["trkn"] = [(t_num, total)]
         except (ValueError, KeyError):
             pass

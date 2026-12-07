@@ -1,13 +1,258 @@
 # Changelog
 
-## 2.0.1
+## 2.0.2
 
 ### Added
+- **Stuck albums no longer stop the queue** (issue #129). An album that
+  makes no progress for `stall_timeout_minutes` (Settings › Automation ›
+  *Stop a stuck album after*, 30 min by default, 0 turns it off) is stopped,
+  logged as an album error and notified, with every thread's stack in the
+  console log. If it is still stuck 5 minutes later (a thread blocked
+  inside a network read or ffmpeg cannot be interrupted) the album leaves
+  the queue and the app restarts itself, so the next album starts instead of
+  the queue waiting for a manual restart.
+- **Download hours** (Settings › Automation): queued albums only start
+  between two times you choose (server time, past midnight allowed, e.g.
+  23:00–06:00); an album already downloading finishes. The queue's
+  time-left line says it is waiting for the download hours. Empty = any
+  time (default).
+- **Speed limit per track** (Settings › YouTube access › Request pacing,
+  `yt_rate_limit_kbs`): caps each track's download speed in KB/s so the
+  rest of the network keeps its bandwidth. 0 = no limit (default).
+- **Never download an album** — the track list of an album in the Library
+  has *Never download*: the album leaves the Library, the queue, the
+  scheduler and the Newznab feed Lidarr searches, while staying monitored
+  in Lidarr. A toast offers *Undo*, and Settings › Library & metadata ›
+  *Never download* lists the excluded albums with *Allow again*. Schema 14
+  adds the `excluded_albums` table.
+- **Daily automatic backups** (Settings › Backup & restore,
+  `auto_backup_keep`): once a day the database is copied to
+  `/config/backups`, keeping the newest N copies. 0 = off (default).
+- **Daily summary notification** — tick *Daily summary* on any channel
+  (Telegram, Discord, Ntfy, Apprise) to get, once a day at
+  `daily_summary_hour` (9 by default), the tracks downloaded and failed in
+  the last 24 hours and the albums waiting in the queue.
+- `GET /api/debug/threads` (behind the login, when enabled) shows the
+  stack of every thread and any album the watchdog is watching, to attach
+  to a bug report.
+- **No more downloading the same track twice** (issue #112). 7 % of the successes in a
+  real database (4 112 of 58 344, ≈ 41 GB) were a recording the app already
+  had: box releases that list the album on every medium (*Appetite for
+  Destruction*: 280 tracks, 62 recordings), the same song on the single,
+  the album and a compilation, an album queued again once its download
+  folder had been cleaned up. Tracks are now identified by their
+  MusicBrainz recording id (schema 13 adds `recording_id`, `video_id`,
+  `file_path`, `file_size`, `reused_from` to the history and backfills the
+  existing rows in about a second). `dedupe_mode` (Settings › Duplicate
+  tracks) is `log` by default: it only logs what it would have done
+  (`Dedupe (log only): …`). With `reuse` a recording that repeats inside a
+  release is downloaded once (`dedupe_same_album`: `skip` the other
+  positions, or `copy` the file to each), and a recording that already has a
+  fingerprint-verified file in the library is copied and re-tagged for the
+  new album instead of searched and downloaded (another edition of the
+  same album always; singles and compilations with `dedupe_cross_album`). Never
+  reused: files whose audio was not identified as that recording, anything
+  from the download folder when a library path is set, `[silence]` /
+  `[data track]`, and anything on a forced re-download. A Lidarr grab
+  always gets a file for every position. The app's own downloads and
+  Lidarr's grabs of the same album no longer fight: a grab for an album the
+  app has already copied to the library finishes on that folder (instead of
+  failing with *No files available to import* and getting the release
+  blocklisted), and albums the app has just copied are kept out of the
+  indexer feed for the retry window. Both only in `reuse`; `log` records what
+  it would have done.
+- **VPN with gluetun** (Settings → YouTube access → VPN, or `VPN_PROXY_URL`
+  / `GLUETUN_CONTROL_URL` / `GLUETUN_API_KEY`): every request to YouTube
+  goes through gluetun's HTTP proxy, and the app can restart the VPN for a
+  new IP — with **Change IP now**, every N albums, or after YouTube blocked
+  a request (*Sign in to confirm you're not a bot*, *Too many requests*).
+  The IP only changes while nothing is downloading: the queue lets the
+  running albums finish, changes the IP, then carries on (a manual retry
+  of a failed track counts as a running download, so it is never cut off).
+  A track that fails while YouTube is blocking is not held against it: it
+  does not count toward its retry backoff, and the rest of that album waits
+  for the new IP instead of failing the same way: the album goes back to the
+  head of the queue and carries on as soon as the IP has changed. A track
+  stops trying as soon as every player client was refused (*not a bot*,
+  *Too many requests*, *rate-limited by YouTube*) instead of spending
+  minutes on attempts the same IP would refuse, so the change of IP is not
+  held back by it. While a block waits for its rotation the queue starts
+  no new album (it would only fail on the refused address and be lost to the
+  retry window), the wait after a block is 60 s instead of 5 minutes, and a
+  restart that came back on the same IP does not count as an answer. The
+  bgutil PO-token provider uses the same proxy. See
+  `docker-compose.gluetun.yml`.
+- **Spotify, Deezer, Apple Music and ListenBrainz links** on the Import
+  page: paste a playlist or album and every track is searched on YouTube
+  (same scoring as Lidarr albums), tagged with its own artist and saved
+  with an `.m3u8` playlist file. **Add albums to Lidarr** looks up the
+  albums of the selected tracks on MusicBrainz, adds them and queues them
+  instead. Spotify works without a key (first 100 tracks of a playlist);
+  a Spotify app's client ID and secret in Settings reads every track.
+- **Optional login** (Settings → Security, or `AUTH_USERNAME` /
+  `AUTH_PASSWORD`): every page and API asks for a sign-in, with an API key
+  (`X-Api-Key` header or `?apikey=`) for scripts. Lidarr's Newznab /
+  SABnzbd calls and `/api/health` keep working without it. Off by default.
+- **Lidarr tag for downloaded artists** (issue #89): set a tag such as
+  `youtube` in Settings → Library & metadata and every artist this app
+  downloads for is tagged with it in Lidarr. Lidarr tags artists only, not
+  albums or tracks.
+- **Apprise notifications**: one URL per line for any of the 100+
+  services Apprise supports (Gotify, Pushover, Matrix, email, webhooks…),
+  with the same event filters and a test button.
+- **For you** in Explore: artists similar to the ones in your Lidarr
+  library, from YouTube Music's related artists, refreshed every 6 hours.
 - **Host allow-list** (`ALLOWED_HOSTS`, optional) — comma-separated host
   names or addresses the app answers to; any other `Host` header gets a
   400. It stops a web page that points its own name at your server
   (DNS rebinding) from being treated as same-origin. Off by default;
   `localhost` is always allowed and `*.example.com` matches sub-domains.
+- **Time left on the queue** (issue #113). Downloads shows, above the queue, how long
+  the queue will take (*About 21–40 days left · 9,585 albums · ~139,000
+  tracks · 3.3 tracks/min (24 h) · most likely 29 days, around 23 Nov*) and
+  the Library's Queue tile carries the same estimate. The tracks waiting
+  are the missing tracks of the queued albums as Lidarr counts them (an
+  album not in the cache counts as the average); the pace is measured from
+  the download history by the clock, so pauses, VPN restarts and failed
+  attempts are inside it; the answer is a range from the slower and
+  quicker quarters of the last 24 hours and the 7-day pace, with the
+  24 h pace in the middle. It says so when the queue is paused, held for a
+  VPN rotation or a pending restart, when there is too little history, when
+  the last hour is far under the day's pace or most tracks are failing, and
+  an *i* button explains the calculation. `GET /api/queue/eta` (cached
+  15 s); `/api/stats` is unchanged.
+- **Partially downloaded albums** (issue #126). Lidarr's Wanted list leaves
+  out a monitored album as soon as one of its tracks has a file, so an
+  album with 3 of 12 tracks never reached the Library, the scheduler or
+  Lidarr's searches through the download client. With *Include partially
+  downloaded albums* (Settings › Automation, `sync_partial_albums`, off by
+  default) each Lidarr sync also reads Lidarr's album list and adds every
+  monitored, released album of a monitored artist that has some but not
+  all of its tracks. Only the missing tracks are downloaded. Turning it on
+  or off starts a sync right away.
+
+### Changed
+- **Stop stops the album, not the queue** — the *Stop* button on the
+  Library and Downloads pages used to stop the download **and** empty the
+  whole queue. It now stops only the album downloading; the next queued
+  album starts (pause the queue to stop everything, *Clear queue* still
+  empties it). `POST /api/download/stop` keeps clearing the queue unless it
+  is sent `{"clear_queue": false}`.
+- **Phones: content first** — on the Library the four status tiles are one
+  swipeable row and the actions a 2 × 2 grid, so the albums start much
+  higher; on Downloads the *Now downloading* card puts a small cover beside
+  the title instead of a large one above it, so the track list shows
+  without scrolling. The tab bar is more opaque, so page text no longer
+  shows through its labels.
+- **Lighter queue dispatcher** — while an album is downloading and Lidarr
+  has no grab waiting, the dispatcher no longer reads the whole queue every
+  2 seconds (8 600 rows on a large install, for nothing); when it does read
+  it, only the queued rows' id and *force* flag are loaded.
+- **Smoother motion** — moving between pages cross-fades the content while
+  the sidebar and tab bar stay still, cards and shelves rise in gently as
+  you scroll, and Explore shelves, album tracklists and the Insights tiles
+  come in one after another. All of it is off with *reduce motion*.
+- **The YouTube page is now Import** (`/import`; old `/youtube` links
+  redirect), since it takes Spotify, Deezer, Apple Music and ListenBrainz
+  links too. Pasting a link fetches it straight away, the link stays in the
+  address bar so a reload or a shared `?url=` opens the same tracks, and a
+  finished import stays on screen with *Import another link* instead of
+  disappearing after four seconds. Long playlists scroll faster.
+- **Same typeface everywhere**: the UI ships Inter (variable, self-hosted,
+  no network needed) instead of whatever the OS has, so Windows, Linux and
+  Android look like macOS did. Every page header now has its small label
+  (Activity, Analytics, Configuration), and on phones the Library's
+  Explore / Check / Sync buttons fit on one row.
+
+### Fixed
+- **Restart loop after a yt-dlp release** (issue #132) — the startup
+  update check compared version strings, so `2026.12.06` (installed) and
+  `2026.12.6` (PyPI) looked different: every boot reinstalled the same
+  version and restarted. Versions are now compared numerically, at startup
+  and on Settings › *Update yt-dlp*, and an older PyPI version is never
+  installed.
+- **The queue no longer stops until a restart when the VPN keeps its IP**
+  (issue #129): after YouTube blocked a request the queue waited for a new
+  IP, and a VPN that came back on the same address kept it waiting
+  forever. Three such restarts in a row now count as a failed rotation and
+  the queue carries on; while it waits, Downloads and the Library say
+  *VPN restarting* instead of looking stuck. A failed restart after the
+  yt-dlp update no longer leaves the queue held either.
+- **Thumbnail proxy serves images only**: `/api/thumbnail` could be made to
+  serve a web page from a Google host on the app's own address, and to
+  follow a redirect anywhere.
+- **Changing the login password signs out every other session** (they
+  stayed valid for 30 days). Everyone signs in again once after updating.
+- The Queue tile no longer reads "≈ at least 3 days left".
+- **Scheduler runs and Lidarr indexer searches no longer scan the download
+  history**: the two "albums done recently" lookups are pinned to the
+  timestamp index (they scanned a whole index, ≈ 100 ms on 60 000 rows), the same fix as
+  `/api/stats` below.
+- **The Lidarr album cache no longer grows forever**: expired entries are
+  dropped once it holds 500 albums.
+- **Less database work on busy pages and syncs**: the History page counts
+  each outcome in one pass instead of three; removing an album renumbers the
+  queue in one statement instead of one update per row; a sync queues all its
+  new albums in one transaction; the live queue stream rebuilds the queue
+  only when its rows change (or every 10 s); Lidarr indexer searches reuse
+  the album index until a sync finishes.
+- **`/api/stats` no longer scans a whole index on every poll**: the "albums
+  downloaded today" count made SQLite walk the entire `(album_id, success)`
+  index (1 s on a laptop, 5 to 6 s on a busy NAS with 110k tracks) for a number
+  that is almost always tiny, and the pages poll that endpoint. The query is now
+  pinned to the timestamp index and answers in under a millisecond.
+- **Track total in the tags**: files taken from a Lidarr album were tagged
+  with a total of 0 (`TRCK` `1/0`, `trkn` `(1, 0)`, `tracknumber` `1/0`)
+  because Lidarr's album has no `trackCount` of its own. The total is now
+  the number of tracks on that disc (falling back to the release's count),
+  for MP3, M4A and Opus; a copy made by the duplicate-track reuse gets it
+  too.
+- **A song by another artist could win the per-track search** (issue #118).
+  YouTube Music's flat search results often carry neither a duration nor the
+  credited artist, so a same-title song by someone else scored on its title
+  alone (neutral duration, the generic YT Music bonus) and could reach the
+  "good enough" score that ends the search: *Catch a Stray*, 2:57, beat the
+  real 4:42 *CATCH A STRAY*. A candidate whose duration is unknown while the
+  expected one is known is now provisional: it cannot end the search, the
+  strongest few (3 per search, 8 per track) have their own metadata read,
+  and they are scored again, so the duration window and the artist check can
+  reject them. A lookup that fails leaves the candidate in the pool as before.
+- **Fewer vulnerabilities in the image**: the container drops to `PUID` /
+  `PGID` with `setpriv` (util-linux, already in the base image) instead of
+  `gosu`. Debian's `gosu` is a Go binary built with Go 1.24.4, which image
+  scanners flag with dozens of Go standard-library CVEs; nothing in the
+  image is written in Go any more.
+- **No pip in the image**: the urllib3 2.7.0, msgpack 1.1.2 and setuptools
+  70.3.0 that scanners reported were pip's own bundled copies (the app's
+  urllib3 is current). pip is removed once the image is built, and yt-dlp
+  updates without it: at startup and from Settings the app downloads the
+  latest yt-dlp wheel (and the yt-dlp-ejs version it pins) from PyPI,
+  checks its SHA-256 and unpacks it into `/config/ytdlp`, which is used
+  from the next start on. That also works when the container runs as
+  `PUID`, where pip could not write to the system packages. A newer image
+  makes the saved copy obsolete and it is deleted.
+- Logs on phones: the dismiss button no longer takes a row of its own; it
+  sits in the corner of the entry.
+- The tab bar's "downloading" dot no longer covers the Downloads icon.
+- A YouTube playlist imported with only its name (the album field left
+  empty, the default for playlists mixing several channels) was saved in
+  an extra `untitled` subfolder and showed as *Unknown Album* while
+  downloading. It now lands in `<download path>/<playlist name>/` and the
+  now-downloading card shows the playlist name.
+- **Complete albums leave the Library** — an album Lidarr already has in
+  full (every track *In library*) could stay in the missing list and be
+  queued again until the next sync noticed. When its queue run finds
+  nothing to download because every track is in Lidarr, it is now removed
+  from the list straight away.
+- **Track deletion stays inside your folders** — deleting a track from the
+  history only removes files under the configured download and library
+  folders (symlinks resolved), and `audio_format` is limited to the formats
+  the app can write (`mp3`, `m4a`, `opus`, `flac`, `aac`, `ogg`); a stored
+  value outside that list falls back to `mp3`.
+
+## 2.0.1
+
+### Added
 - **Request pacing** (Settings → YouTube access, issue #98): the pause
   between yt-dlp's requests and a random pause before each download (min /
   max, 1–5 s by default) can now be set from the page, to avoid YouTube
@@ -26,16 +271,6 @@
 - Small labels (eyebrows, badges, *Instant*) are 12 px instead of 11 px.
 
 ### Fixed
-- **Complete albums leave the Library** — an album Lidarr already has in
-  full (every track *In library*) could stay in the missing list and be
-  queued again until the next sync noticed. When its queue run finds
-  nothing to download because every track is in Lidarr, it is now removed
-  from the list straight away.
-- **Track deletion stays inside your folders** — deleting a track from the
-  history only removes files under the configured download and library
-  folders (symlinks resolved), and `audio_format` is limited to the formats
-  the app can write (`mp3`, `m4a`, `opus`, `flac`, `aac`, `ogg`); a stored
-  value outside that list falls back to `mp3`.
 - A negative pause value made the download fail; pauses are now at least
   0 s and the maximum is never below the minimum.
 - **Lyrics and ReplayGain on every download** — *Save lyrics* and *Apply

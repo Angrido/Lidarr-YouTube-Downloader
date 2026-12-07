@@ -5,6 +5,7 @@ downloads (search, download, tag, import to Lidarr), and processes
 the download queue.
 """
 
+import contextlib
 import contextvars
 import copy
 import logging
@@ -15,8 +16,10 @@ import threading
 import time
 import uuid
 
+import dedupe
 import logutil
 import models
+import vpn
 from config import (
     load_config, retry_cooldown_seconds, update_config, MIN_MATCH_SCORE_DEFAULT,
 )
@@ -30,7 +33,12 @@ from downloader import (
     search_youtube_candidates,
 )
 from fingerprint import fingerprint_track, verify_fingerprint
-from lidarr import get_valid_release_id, lidarr_request, lidarr_request_with_retry
+from lidarr import (
+    get_valid_release_id,
+    lidarr_request,
+    lidarr_request_with_retry,
+    tag_artist,
+)
 from metadata import (
     apply_file_extras,
     create_xml_metadata,
@@ -52,9 +60,11 @@ from notifications import (
 from utils import (
     BaseNotMountedError,
     makedirs_safe,
+    outside_download_window,
     relax_dir_permissions,
     sanitize_filename,
     set_permissions,
+    thread_stacks,
 )
 
 logger = logging.getLogger(__name__)
@@ -95,14 +105,35 @@ restart_pending = threading.Event()
 
 
 def automatic_downloads_held():
-    """True while nothing automatic may start: queue paused or restart pending."""
-    return restart_pending.is_set() or bool(load_config().get("queue_paused"))
+    """True while nothing automatic may start.
+
+    The queue is paused, a restart is pending, or the VPN is being restarted
+    to get a new IP (a download started now would lose its connection).
+    """
+    cfg = load_config()
+    return (
+        restart_pending.is_set()
+        or bool(cfg.get("queue_paused"))
+        or outside_download_window(cfg)
+        or vpn.rotating()
+    )
 
 # Every in-flight album download (the foreground one plus any background
 # download-client jobs), keyed by album_id and guarded by queue_lock. Lets
 # the SABnzbd queue report per-album progress and stop_download() reach
 # every running download.
 _active_states = {}
+
+# Downloads that run inside an HTTP request (the failed-tracks retry) and so
+# hold no slot above. Guarded by queue_lock; any_download_active() counts them.
+_inline_downloads = 0
+
+# Foreground albums whose last run stopped because YouTube blocked the IP
+# (see _download_tracks), and how many times in a row each was put back in
+# the queue for it. Guarded by queue_lock.
+_blocked_albums = set()
+_block_requeues = {}
+MAX_BLOCK_REQUEUES = 3
 
 
 def _new_verify_stats():
@@ -350,9 +381,31 @@ def _active_state_is_client(album_id):
 
 def any_download_active():
     with queue_lock:
-        return bool(download_process["active"]) or any(
-            s.get("active") for s in _active_states.values()
+        return (
+            bool(download_process["active"])
+            or _inline_downloads > 0
+            or any(s.get("active") for s in _active_states.values())
         )
+
+
+@contextlib.contextmanager
+def inline_download():
+    """Count a download that runs inside an HTTP request as active.
+
+    The failed-tracks retry downloads in the request thread and takes no
+    slot, so without this a VPN rotation or a restart would cut it off.
+    Enter it *before* looking at ``vpn.rotating()``: a rotation that starts
+    afterwards then sees the download and refuses, one that started before is
+    seen by the caller, so the two can never both go ahead.
+    """
+    global _inline_downloads
+    with queue_lock:
+        _inline_downloads += 1
+    try:
+        yield
+    finally:
+        with queue_lock:
+            _inline_downloads -= 1
 
 
 def active_client_album_count():
@@ -361,7 +414,7 @@ def active_client_album_count():
         return sum(1 for s in _active_states.values() if s.get("is_client"))
 
 
-def stop_download():
+def stop_download(clear_queue=True):
     """Signal every active download to stop and clear the queue."""
     with queue_lock:
         states = [download_process] + [
@@ -374,7 +427,8 @@ def stop_download():
                     "pending", "searching", "downloading", "verifying",
                 ):
                     track["skip"] = True
-        models.clear_queue()
+        if clear_queue:
+            models.clear_queue()
 
 
 def _match_itunes_track(itunes_tracks, track):
@@ -584,6 +638,7 @@ def process_album_download(
         state["album_id"] = album_id
         state["is_client"] = bool(client_grab)
         _active_states[album_id] = state
+        _blocked_albums.discard(album_id)
 
     failed_tracks = []
     album = {}
@@ -727,6 +782,17 @@ def process_album_download(
         tracks_to_download = _filter_tracks(
             tracks, force, album_path, deferred,
         )
+        dedupe_plan = _plan_dedupe(
+            album_id, artist_name, album_title, tracks, tracks_to_download, cfg,
+            force=force, client_grab=client_grab, deferred=deferred,
+            album_path=album_path,
+        )
+        tracks_to_download = dedupe_plan.keep
+        if dedupe_plan.acting and dedupe_plan.library_folder:
+            return _finish_in_library(
+                album_id, album_title, artist_name,
+                dedupe_plan.library_folder, len(tracks_to_download),
+            )
 
         if len(tracks_to_download) == 0:
             _log_nothing_to_download(
@@ -741,6 +807,10 @@ def process_album_download(
                     data={"name": "RefreshArtist", "artistId": artist_id},
                 )
             skip_path = album_path if _dir_has_audio(album_path) else ""
+            if client_grab and not skip_path:
+                skip_path = _grab_library_folder(
+                    album_id, album_title, artist_name, tracks, cfg,
+                )
             return {
                 "success": True,
                 "message": "Skipped",
@@ -790,7 +860,7 @@ def process_album_download(
 
         search_artist_source = cfg.get("search_artist_source", "album")
         _resolve_track_artists(
-            tracks_to_download, artist_name, album_title,
+            dedupe_plan.download, artist_name, album_title,
             search_artist_source,
         )
 
@@ -886,7 +956,15 @@ def process_album_download(
             "cover_url": state.get("cover_url", ""),
             "lidarr_album_path": lidarr_album_path,
             "ytmusic_album": ytmusic_album,
+            "recording_ids": {
+                (_track_number(t, tracks), t.get("title", "")):
+                    str(t.get("foreignRecordingId") or "")
+                for t in tracks
+            },
         }
+        run_tracks, reused = _apply_dedupe_reuse(
+            dedupe_plan, tracks, album, album_path, album_ctx,
+        )
         state["tracks"] = [
             {
                 "track_title": t["title"],
@@ -899,14 +977,31 @@ def process_album_download(
                 "error_message": "",
                 "skip": False,
             }
-            for i, t in enumerate(tracks_to_download)
+            for i, t in enumerate(run_tracks)
         ]
+        state["tracks"].extend(reused["states"])
         (
             failed_tracks, succeeded_tracks, total_downloaded_size,
             verify_stats,
         ) = _download_tracks(
-            tracks_to_download, album_path, album, album_ctx, state,
+            run_tracks, album_path, album, album_ctx, state,
         )
+        copies = _copy_repeat_positions(
+            dedupe_plan, tracks, album, album_path, album_ctx,
+            succeeded_tracks, state,
+        )
+        succeeded_tracks.extend(reused["succeeded"] + copies["succeeded"])
+        total_downloaded_size += reused["size"] + copies["size"]
+        state["tracks"].extend(copies["states"])
+        if reused["succeeded"] and isinstance(verify_stats, dict):
+            # a reused file is as verified as the one it was copied from
+            verify_stats["verified_count"] = (
+                verify_stats.get("verified_count", 0)
+                + len(reused["succeeded"])
+            )
+        if state.get("stop"):
+            with queue_lock:  # stopped by the user: it must not come back
+                _blocked_albums.discard(album_id)
 
         set_permissions(artist_path)
 
@@ -923,6 +1018,7 @@ def process_album_download(
             )
             return {"stopped": True}
 
+        vpn.note_album_finished()  # tracks were attempted: this run used the IP
         result = _handle_post_download(
             failed_tracks, succeeded_tracks,
             tracks_to_download, album_id,
@@ -934,6 +1030,9 @@ def process_album_download(
         )
         if result is not None:
             return result
+
+        if succeeded_tracks:
+            _tag_artist_quietly(artist_id)
 
         # Lidarr-grabbed albums: leave files in the download folder and
         # let Lidarr's completed-download handling import them. Skip the
@@ -1231,6 +1330,241 @@ def _filter_tracks(tracks, force, album_path, deferred=None):
     return tracks_to_download
 
 
+def _local_track_file(track, album_tracks, album_path):
+    """The finished file of ``track`` in the download folder, or ``""``."""
+    ext = load_config().get("audio_format", "mp3")
+    path = os.path.join(
+        album_path,
+        f"{_track_number(track, album_tracks):02d} - "
+        f"{sanitize_filename(track.get('title', ''))}.{ext}",
+    )
+    return path if os.path.isfile(path) else ""
+
+
+def _finish_in_library(album_id, album_title, artist_name, folder, count):
+    """End a Lidarr grab on the library folder that already holds every
+    track it was missing (``dedupe_mode=reuse``): the job completes
+    without downloading and Lidarr imports from there."""
+    logger.info(
+        "   Dedupe: %d missing track(s) of %s - %s are already verified in"
+        " %s; finishing the Lidarr job without downloading",
+        count, artist_name, album_title, folder,
+    )
+    try:
+        models.add_log(
+            log_type="download_skipped", album_id=album_id,
+            album_title=album_title, artist_name=artist_name,
+            details=(
+                f"Already in the library ({count} track(s) verified);"
+                " finished without downloading"
+            ),
+        )
+    except Exception:
+        logger.debug("Could not log album %s", album_id, exc_info=True)
+    return {
+        "success": True, "message": "Already in library",
+        "album_path": folder, "total_size": dedupe.folder_size(folder),
+    }
+
+
+def _grab_library_folder(album_id, album_title, artist_name, tracks, cfg):
+    """Where a Lidarr grab with nothing left to download can finish.
+
+    The album is complete in Lidarr (every track ``hasFile``) and an earlier
+    run of this app copied it to the library, so there is nothing in the job
+    folder: without this the job fails with "No files available to import"
+    and Lidarr blocklists the release. Only in ``dedupe_mode=reuse``;
+    ``log`` records what would have happened. Returns ``""`` to fail as
+    before.
+    """
+    mode = dedupe.mode_of(cfg)
+    if mode == dedupe.MODE_OFF or not tracks:
+        return ""
+    if not all(t.get("hasFile") for t in tracks):
+        return ""
+    folder = dedupe.library_folder_with_audio(
+        album_id, cfg.get("lidarr_path", "") or "",
+    )
+    if not folder:
+        return ""
+    if mode == dedupe.MODE_LOG:
+        logger.info(
+            "   Dedupe (log only): the Lidarr job for %s - %s would finish on"
+            " %s instead of failing with 'No files available to import'",
+            artist_name, album_title, folder,
+        )
+        return ""
+    logger.info(
+        "   Dedupe: %s - %s is complete in Lidarr and in %s; finishing the"
+        " Lidarr job there", artist_name, album_title, folder,
+    )
+    return folder
+
+
+def _plan_dedupe(
+    album_id, artist_name, album_title, album_tracks, tracks_to_download,
+    cfg, *, force, client_grab, deferred, album_path,
+):
+    """``dedupe.plan_album`` that can never stop an album from downloading:
+    on any error the plan is "download everything", as before."""
+    try:
+        plan = dedupe.plan_album(
+            album_id, album_tracks, tracks_to_download, cfg,
+            force=force, client_grab=client_grab, deferred=deferred,
+            local_file=lambda t: _local_track_file(t, album_tracks, album_path),
+            library_root=cfg.get("lidarr_path", "") or "",
+            download_dir=DOWNLOAD_DIR,
+            audio_ext=cfg.get("audio_format", "mp3"),
+            artist_name=artist_name, album_title=album_title,
+        )
+    except Exception:
+        logger.warning(
+            "Dedupe planning failed for album %s; downloading everything",
+            album_id, exc_info=True,
+        )
+        plan = dedupe.Plan(
+            download=list(tracks_to_download), keep=list(tracks_to_download),
+        )
+    dedupe.log_plan(plan, album_title)
+    return plan
+
+
+def _copy_track_for_album(
+    track, source_path, source, *, album_tracks, album, album_path,
+    album_ctx,
+):
+    """Write ``track`` into this album from an existing file of the same
+    recording: copy, tag for this album, then the normal accept step (XML,
+    extras, history row). Returns ``(succeeded_entry, size, state_entry)``,
+    or ``None`` if anything fails (the track is then downloaded normally).
+    """
+    cfg = load_config()
+    audio_ext = cfg.get("audio_format", "mp3")
+    title = track.get("title", "")
+    track_num = _track_number(track, album_tracks)
+    sanitized = sanitize_filename(title)
+    temp = os.path.join(album_path, f"temp_{track_num:02d}_reuse.{audio_ext}")
+    track_state = {
+        "track_title": title, "track_number": track_num, "status": "tagging",
+        "youtube_url": source.get("youtube_url", ""),
+        "youtube_title": source.get("youtube_title", ""),
+        "progress_percent": "", "progress_speed": "", "error_message": "",
+        "skip": False,
+    }
+    try:
+        shutil.copyfile(source_path, temp)
+        dedupe.strip_tags(temp)
+        if tag_audio_file(temp, track, album, album_ctx["cover_data"]) is False:
+            raise RuntimeError("could not tag the copy")
+        duration = int((track.get("duration") or 0) / 1000)
+        size, td_id = _accept_track_file(
+            temp, track_num, sanitized,
+            {
+                "youtube_url": source.get("youtube_url", ""),
+                "youtube_title": source.get("youtube_title", ""),
+                "match_score": source.get("match_score", 0.0),
+                "duration_seconds": duration,
+                "source_format": "reused",
+            },
+            {
+                "acoustid_fingerprint_id": source.get(
+                    "acoustid_fingerprint_id", "",
+                ),
+                "acoustid_score": source.get("acoustid_score", 0.0),
+                "acoustid_recording_id": source.get(
+                    "acoustid_recording_id", "",
+                ),
+                "acoustid_recording_title": source.get(
+                    "acoustid_recording_title", "",
+                ),
+            },
+            track_state=track_state, track_title=title,
+            album_path=album_path, album_ctx=album_ctx,
+            track_artist=track.get("artist") or album_ctx["artist_name"],
+            recording_id=dedupe.recording_key(track),
+            reused_from=source.get("id") or 0,
+        )
+    except Exception as exc:
+        logger.warning(
+            "   Could not reuse the file of '%s' (%s); it will be downloaded"
+            " instead", title, exc,
+        )
+        _cleanup_temp_files(os.path.splitext(temp)[0])
+        return None
+    entry = {
+        "title": title, "track_num": track_num, "track_download_id": td_id,
+        "youtube_url": source.get("youtube_url", ""),
+        "youtube_title": source.get("youtube_title", ""),
+    }
+    return entry, size, track_state
+
+
+def _apply_dedupe_reuse(plan, album_tracks, album, album_path, album_ctx):
+    """Copy the tracks the plan found in other albums (``dedupe_mode=reuse``).
+
+    Returns ``(tracks_still_to_download, result)``; a track whose copy
+    fails stays in the list.
+    """
+    result = {"succeeded": [], "size": 0, "states": []}
+    run_tracks = list(plan.download)
+    for reuse in plan.reuse:
+        done = _copy_track_for_album(
+            reuse.track, reuse.path, reuse.source,
+            album_tracks=album_tracks, album=album, album_path=album_path,
+            album_ctx=album_ctx,
+        )
+        if done is None:
+            run_tracks.append(reuse.track)
+            continue
+        entry, size, track_state = done
+        result["succeeded"].append(entry)
+        result["size"] += size
+        track_state["status"] = "done"
+        result["states"].append(track_state)
+        logger.info(
+            "   Reused '%s' from %s - %s (no download)",
+            entry["title"], reuse.source.get("artist_name", ""),
+            reuse.source.get("album_title", ""),
+        )
+    return run_tracks, result
+
+
+def _copy_repeat_positions(
+    plan, album_tracks, album, album_path, album_ctx, succeeded_tracks,
+    state,
+):
+    """Write the other positions of a recording that repeats in this
+    release (``dedupe_same_album=copy``) once the first one has its file."""
+    result = {"succeeded": [], "size": 0, "states": []}
+    if state.get("stop"):
+        return result
+    ids = {s["title"]: s.get("track_download_id") for s in succeeded_tracks}
+    for track, leader, path in plan.repeats:
+        source_path = path or _local_track_file(
+            leader, album_tracks, album_path,
+        )
+        if not source_path:
+            logger.debug(
+                "   '%s' repeats '%s', which has no file yet; left for the"
+                " next run", track.get("title", ""), leader.get("title", ""),
+            )
+            continue
+        done = _copy_track_for_album(
+            track, source_path,
+            {"id": ids.get(leader.get("title", "")) or 0},
+            album_tracks=album_tracks, album=album, album_path=album_path,
+            album_ctx=album_ctx,
+        )
+        if done is None:
+            continue
+        entry, size, track_state = done
+        result["succeeded"].append(entry)
+        result["size"] += size
+        track_state["status"] = "done"
+        result["states"].append(track_state)
+    return result
+
+
 def _cleanup_temp_files(temp_file):
     """Remove temp download files for all common extensions."""
     for ext in [".mp3", ".opus", ".flac", ".aac", ".ogg", ".webm", ".m4a", ".part", ""]:
@@ -1328,6 +1662,8 @@ def _download_candidate_threaded(
 
     if not dl_result.get("success"):
         track_state["last_download_error"] = dl_result.get("error_message", "")
+        if dl_result.get("ip_blocked"):
+            track_state["ip_blocked"] = True
         if dl_result.get("postprocess_error"):
             track_state["postprocess_error"] = True
             track_state["error_message"] = dl_result.get("error_message", "")
@@ -1375,13 +1711,22 @@ def _accept_track_file(
     src_file, track_num, sanitized_track, dl_result, fp_data,
     *, track_state, track_title, album_path, album_ctx,
     candidate_attempts=None, track_artist=None,
+    recording_id="", reused_from=0,
 ):
     """Accept a downloaded file: XML metadata, move, record in DB.
+
+    ``recording_id`` (the MusicBrainz recording Lidarr expects; by default
+    looked up in ``album_ctx["recording_ids"]``) and ``reused_from`` (the
+    history row a copied file came from) feed the "never fetch the same
+    recording twice" lookup, see ``dedupe``.
 
     Returns:
         Tuple of (file_size_bytes, track_download_id or None).
     """
     cfg = load_config()
+    recording_id = recording_id or album_ctx.get("recording_ids", {}).get(
+        (track_num, track_title), "",
+    )
     if cfg.get("xml_metadata_enabled", True):
         logger.info("Creating XML metadata file...")
         create_xml_metadata(
@@ -1438,6 +1783,8 @@ def _accept_track_file(
                 "acoustid_recording_title", "",
             ),
             source_format=dl_result.get("source_format", ""),
+            recording_id=recording_id, file_path=final_file,
+            file_size=file_size, reused_from=reused_from,
         )
     except Exception:
         logger.error(
@@ -1562,6 +1909,33 @@ def _download_tracks(
     concurrent_tracks = max(
         1, min(5, config.get("concurrent_tracks", 2)),
     )
+    # With a VPN that gets a new IP after a block, a track that fails while
+    # YouTube is refusing requests failed because of the IP, not the track:
+    # it is tagged so it does not count toward its retry backoff, and the
+    # tracks not yet started wait for the new IP instead of failing the same
+    # way. Without one nothing changes.
+    rotates_on_block = vpn.rotates_on_block(config)
+    blocked_run = threading.Event()
+
+    def _label_block(fail_reason, blocks_before):
+        if (
+            not rotates_on_block
+            or vpn.blocks_seen() <= blocks_before
+            or fail_reason.startswith(
+                (models.HOST_FAILURE_PREFIX, models.DISK_FULL_PREFIX)
+            )
+        ):
+            return fail_reason
+        if not blocked_run.is_set():
+            blocked_run.set()
+            if not state.get("is_client"):  # Lidarr retries its own grabs
+                with queue_lock:
+                    _blocked_albums.add(album_id)
+            logger.warning(
+                "   YouTube blocked this IP: the tracks not started yet wait"
+                " for the VPN to get a new one",
+            )
+        return f"{models.BLOCKED_PREFIX}: {fail_reason}"
 
     def _process_single_track(idx, track):
         label = f"{_track_number(track, album.get('tracks'), idx + 1):02d}"
@@ -1589,6 +1963,10 @@ def _download_tracks(
         if _skip_check():
             track_state["status"] = "skipped"
             return
+        if blocked_run.is_set():
+            track_state["status"] = "skipped"
+            return
+        blocks_before = vpn.blocks_seen()
 
         progress_hook = _make_progress_hook(idx, state)
         track_state["status"] = "searching"
@@ -1713,8 +2091,11 @@ def _download_tracks(
                 track_state["status"] = "skipped"
                 return
             _record_track_failure(
-                "No suitable YouTube match found"
-                " (filtered by duration/forbidden words)",
+                _label_block(
+                    "No suitable YouTube match found"
+                    " (filtered by duration/forbidden words)",
+                    blocks_before,
+                ),
                 track_state, track_title, track_num,
                 album_path=album_path, album_ctx=album_ctx,
                 failed_tracks=failed_tracks,
@@ -1819,6 +2200,12 @@ def _download_tracks(
                 if track_state["status"] == "skipped":
                     _drop_held_unverified()
                     return
+                if track_state.get("ip_blocked"):
+                    logger.warning(
+                        "   Aborting remaining candidates for '%s': YouTube is"
+                        " refusing this IP", track_title,
+                    )
+                    break
                 if track_state.get("postprocess_error"):
                     logger.error(
                         "   Aborting remaining candidates for '%s': %s",
@@ -2218,6 +2605,7 @@ def _download_tracks(
             if "no space left" in last_error.lower():
                 fail_reason = f"{models.DISK_FULL_PREFIX}: {fail_reason}"
                 _pause_queue_for_full_disk(album_ctx)
+            fail_reason = _label_block(fail_reason, blocks_before)
             _record_track_failure(
                 fail_reason,
                 track_state, track_title, track_num,
@@ -2288,6 +2676,13 @@ def _format_failed_tracks_md2(failed_tracks):
             f"_{md2_escape(reason)}_"
         )
     return lines
+
+
+def _tag_artist_quietly(artist_id):
+    try:
+        tag_artist(artist_id)
+    except Exception as e:
+        logger.warning("Lidarr tag step failed: %s", e)
 
 
 def _format_youtube_links_field(succeeded_tracks, *, limit=1024):
@@ -2808,6 +3203,37 @@ def _client_concurrency_limit():
     return max(1, min(5, n))
 
 
+def _requeue_after_block(album_id, forced):
+    """Put an album whose run stopped on a YouTube block back at the head of
+    the queue, so it carries on right after the VPN gets a new IP instead of
+    waiting for the next scheduler run.
+
+    Only while a block is still waiting for its rotation (the dispatcher
+    holds the queue until it has happened, so the album does not stop on the
+    same block again), and at most ``MAX_BLOCK_REQUEUES`` times in a row.
+    Returns True if requeued.
+    """
+    with queue_lock:
+        blocked = album_id in _blocked_albums
+        _blocked_albums.discard(album_id)
+        if not blocked:
+            _block_requeues.pop(album_id, None)
+            return False
+        tries = _block_requeues.get(album_id, 0)
+        if tries >= MAX_BLOCK_REQUEUES:
+            _block_requeues.pop(album_id, None)  # the scheduler takes over
+            return False
+    try:
+        if not vpn.block_pending():
+            return False
+    except Exception:
+        logger.warning("VPN rotation check failed", exc_info=True)
+        return False
+    with queue_lock:
+        _block_requeues[album_id] = tries + 1
+    return models.enqueue_album(album_id, force=forced, front=True)
+
+
 def _run_queued_album(album_id, state=None, ignore_backoff=False):
     import download_client
 
@@ -2829,6 +3255,11 @@ def _run_queued_album(album_id, state=None, ignore_backoff=False):
             models.set_queue_status(album_id, models.QUEUE_STATUS_QUEUED)
         else:
             models.dequeue_album(album_id)
+            if _requeue_after_block(album_id, ignore_backoff):
+                logger.info(
+                    "Album %s stopped on a YouTube block; it goes first in"
+                    " the queue once the VPN has a new IP", album_id,
+                )
     return result
 
 
@@ -2847,12 +3278,27 @@ def _dispatch_next_from_queue():
 
     if automatic_downloads_held():
         return
+    # A rotation drops the tunnel, so it waits for every running download to
+    # finish: while one is due nothing new starts (the running ones drain),
+    # then the VPN restarts (the dispatcher is blocked meanwhile). Idle is
+    # fine too, so the next job, a queued album or a playlist import, starts
+    # on the new address. Never let this take the queue down.
     try:
-        queued = [
-            (row["album_id"], bool(row.get("force", 0)))
-            for row in models.get_queue()
-            if row["status"] == models.QUEUE_STATUS_QUEUED
-        ]
+        if vpn.due_reason():
+            if not any_download_active():
+                vpn.rotate_if_due(busy=any_download_active)
+            return
+        if vpn.block_pending():
+            # The address is refused and its rotation is in cooldown: an album
+            # started now would fail on it at once and leave the queue.
+            return
+    except Exception:
+        logger.warning("VPN rotation check failed", exc_info=True)
+        vpn.defer()
+    if download_process["active"] and not download_client.has_queued_jobs():
+        return
+    try:
+        queued = models.get_queued_entries()
     except Exception:
         logger.warning("Queue lookup failed", exc_info=True)
         return
@@ -2896,6 +3342,117 @@ def _dispatch_next_from_queue():
         return
 
 
+STALL_RESTART_GRACE_SECONDS = 300
+_ACTIVE_TRACK_STATUSES = ("pending", "searching", "downloading", "verifying")
+
+_stalls = {}
+
+restart_process = None
+
+
+def _activity_fingerprint(state):
+    return (
+        state.get("current_track_index"),
+        tuple(
+            (t.get("status"), t.get("progress_percent"))
+            for t in state.get("tracks", [])
+        ),
+    )
+
+
+def _stall_limit_seconds():
+    return max(0, int(load_config().get("stall_timeout_minutes", 30) or 0)) * 60
+
+
+def stalled_downloads(now=None):
+    now = time.monotonic() if now is None else now
+    return [
+        {
+            "album_id": album_id,
+            "idle_seconds": round(now - seen["since"]),
+            "stopping": seen["stopped_at"] is not None,
+        }
+        for album_id, seen in list(_stalls.items())
+    ]
+
+
+def check_stalled_downloads(now=None):
+    now = time.monotonic() if now is None else now
+    limit = _stall_limit_seconds()
+    with queue_lock:
+        running = {
+            album_id: (state, _activity_fingerprint(state))
+            for album_id, state in _active_states.items()
+        }
+    for album_id in list(_stalls):
+        if album_id not in running or not limit:
+            del _stalls[album_id]
+    if not limit:
+        return
+    for album_id, (state, fingerprint) in running.items():
+        seen = _stalls.get(album_id)
+        if seen and seen["stopped_at"] is not None:
+            if now - seen["stopped_at"] >= STALL_RESTART_GRACE_SECONDS:
+                _restart_after_stall(album_id, state)
+                return
+            continue
+        if seen is None or seen["fingerprint"] != fingerprint:
+            _stalls[album_id] = {
+                "fingerprint": fingerprint, "since": now, "stopped_at": None,
+            }
+            continue
+        if now - seen["since"] >= limit:
+            seen["stopped_at"] = now
+            _stop_stalled_album(album_id, state, now - seen["since"])
+
+
+def _stop_stalled_album(album_id, state, idle_seconds):
+    minutes = round(idle_seconds / 60)
+    title = state.get("album_title") or f"album {album_id}"
+    artist = state.get("artist_name", "")
+    logger.warning(
+        "Album %s (%s - %s) made no progress for %d min: stopping it."
+        " Thread stacks:\n%s",
+        album_id, artist, title, minutes, thread_stacks(),
+    )
+    with queue_lock:
+        state["stop"] = True
+        for track in state.get("tracks", []):
+            if track.get("status") in _ACTIVE_TRACK_STATUSES:
+                track["skip"] = True
+    _log_album_error(
+        album_id, title, artist,
+        f"Stopped: no download progress for {minutes} minutes",
+    )
+    send_notifications(
+        f"{artist} - {title}: no download progress for {minutes} minutes,"
+        " the album was stopped.",
+        log_type="album_error",
+        embed_data={
+            "title": "Album stopped: no progress",
+            "description": f"{artist} — {title}",
+            "color": 0xE74C3C,
+        },
+    )
+
+
+def _restart_after_stall(album_id, state):
+    import download_client
+
+    logger.error(
+        "Album %s is still stuck %d s after it was stopped: restarting the"
+        " app so the queue can go on. Thread stacks:\n%s",
+        album_id, STALL_RESTART_GRACE_SECONDS, thread_stacks(),
+    )
+    if state.get("is_client"):
+        download_client.mark_failed(album_id, "No download progress")
+    else:
+        models.dequeue_album(album_id)
+    _stalls.clear()
+    if restart_process:
+        restart_process()
+
+
 def process_download_queue():
     """Continuously process the download queue in a loop.
 
@@ -2903,6 +3460,10 @@ def process_download_queue():
     download-client jobs per ``download_client_concurrent_albums``.
     """
     while True:
+        try:
+            check_stalled_downloads()
+        except Exception:
+            logger.warning("Stall check failed", exc_info=True)
         try:
             _dispatch_next_from_queue()
         except Exception as e:

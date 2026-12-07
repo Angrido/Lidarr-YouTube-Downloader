@@ -2115,11 +2115,8 @@ class TestQueueDispatch:
     @staticmethod
     def _patch_queue(monkeypatch, ids):
         monkeypatch.setattr(
-            "models.get_queue",
-            lambda: [
-                {"album_id": album_id, "status": "queued"}
-                for album_id in ids
-            ],
+            "models.get_queued_entries",
+            lambda: [(album_id, False) for album_id in ids],
         )
         monkeypatch.setattr(
             "models.dequeue_album",
@@ -2253,11 +2250,28 @@ class TestQueueDispatch:
         assert state is not None
         assert state is not processing.download_process
 
+    def test_busy_foreground_without_client_jobs_skips_the_queue_read(
+        self, monkeypatch,
+    ):
+        import processing
+        import download_client
+
+        def boom():
+            raise AssertionError("the queue was read with nothing to start")
+
+        monkeypatch.setattr("models.get_queued_entries", boom)
+        monkeypatch.setattr(download_client, "has_queued_jobs", lambda: False)
+        processing.download_process["active"] = True
+        started = self._capture_threads(monkeypatch)
+        processing._dispatch_next_from_queue()
+        assert started == []
+
     def test_client_runs_in_background_when_foreground_busy(self, monkeypatch):
         import processing
         import download_client
         self._patch_queue(monkeypatch, [42])
         monkeypatch.setattr(download_client, "is_client_album", lambda a: True)
+        monkeypatch.setattr(download_client, "has_queued_jobs", lambda: True)
         self._patch_limit(monkeypatch, 2)
         processing.download_process["active"] = True
         started = self._capture_threads(monkeypatch)
@@ -2305,6 +2319,7 @@ class TestQueueDispatch:
         monkeypatch.setattr(
             download_client, "is_client_album", lambda a: a == 42,
         )
+        monkeypatch.setattr(download_client, "has_queued_jobs", lambda: True)
         self._patch_limit(monkeypatch, 2)
         processing.download_process["active"] = True
         started = self._capture_threads(monkeypatch)
@@ -2319,8 +2334,8 @@ class TestQueueDispatch:
         import processing
         import download_client
         monkeypatch.setattr(
-            "models.get_queue",
-            lambda: [{"album_id": 42, "status": "queued", "force": forced}],
+            "models.get_queued_entries",
+            lambda: [(42, forced)],
         )
         dequeued, statuses = [], []
         monkeypatch.setattr("models.dequeue_album", dequeued.append)
@@ -3150,6 +3165,288 @@ class TestPostprocessFailureReason:
         assert models.get_track_failure_counts(42) == {}
 
 
+class TestBlockedIpFailures:
+    """With a VPN that answers a block with a new IP, a track that fails
+    while YouTube refuses requests failed because of the IP (not charged to
+    the track), and the tracks not started yet wait for the new one."""
+
+    CFG = {
+        **_PLAIN_CFG, "concurrent_tracks": 1,
+        "gluetun_control_url": "http://gluetun:8000",
+    }
+    BLOCK = "ERROR: [youtube] x: Sign in to confirm you\u2019re not a bot"
+
+    @staticmethod
+    def _fail(error_message="Download failed after all attempts: ERROR: [yo", **extra):
+        # Truncated like the real message: the label cannot rely on its text.
+        return {"success": False, "error_message": error_message, **extra}
+
+    def _run(
+        self, monkeypatch, tmp_path, titles, download, *,
+        cfg=None, control_url="http://gluetun:8000", search=None,
+        is_client=False,
+    ):
+        import processing
+        import vpn
+        album_path = str(tmp_path / "album")
+        os.makedirs(album_path)
+        cfg = cfg or self.CFG
+        monkeypatch.setattr(processing, "load_config", lambda: cfg)
+        monkeypatch.setattr(vpn, "control_url", lambda cfg=None: control_url)
+        calls = {"search": 0, "download": 0}
+
+        def _search(*a, **k):
+            calls["search"] += 1
+            if search:
+                return search()
+            return [{"url": "https://www.youtube.com/watch?v=abcdefghijk",
+                     "title": "t", "duration": 1, "score": 0.99}]
+
+        def _download(candidate, output_path, **kwargs):
+            calls["download"] += 1
+            return download(candidate, output_path, **kwargs)
+
+        monkeypatch.setattr(processing, "search_youtube_candidates", _search)
+        monkeypatch.setattr(processing, "download_youtube_candidate", _download)
+        monkeypatch.setattr(processing, "tag_audio_file", lambda *a, **k: None)
+        tracks = [
+            {"title": t, "trackNumber": i + 1, "duration": 1000}
+            for i, t in enumerate(titles)
+        ]
+        state = processing._make_download_state()
+        state["is_client"] = is_client
+        state["tracks"] = [_state_track(t, i + 1) for i, t in enumerate(titles)]
+        failed, succeeded, _size, _stats = processing._download_tracks(
+            tracks, album_path, {"tracks": tracks}, _make_album_ctx(), state,
+        )
+        return failed, succeeded, state, calls
+
+    def _blocked_download(self, candidate, output_path, **kwargs):
+        import vpn
+        vpn.note_block(self.BLOCK)
+        return self._fail()
+
+    def test_a_block_is_not_charged_to_the_track(self, tmp_path, monkeypatch):
+        failed, _ok, _state, _calls = self._run(
+            monkeypatch, tmp_path, ["Boom"], self._blocked_download,
+        )
+        assert failed[0]["reason"].startswith(models.BLOCKED_PREFIX)
+        assert models.get_track_failure_counts(42) == {}
+
+    @staticmethod
+    def _three_candidates():
+        return [
+            {"url": f"https://www.youtube.com/watch?v=abcdefghij{c}",
+             "title": "t", "duration": 1, "score": score}
+            for c, score in (("a", 0.99), ("b", 0.98), ("c", 0.97))
+        ]
+
+    def test_an_ip_youtube_refuses_stops_the_remaining_candidates(
+        self, tmp_path, monkeypatch,
+    ):
+        """Every other candidate would be refused on the same address, and a
+        track that keeps trying holds the album, so the VPN cannot rotate."""
+        def _refused(candidate, output_path, **kwargs):
+            import vpn
+            vpn.note_block(self.BLOCK)
+            return self._fail(
+                "YouTube refused requests from this IP: x", ip_blocked=True,
+            )
+
+        failed, _ok, _state, calls = self._run(
+            monkeypatch, tmp_path, ["Boom"], _refused,
+            search=self._three_candidates,
+        )
+        assert calls["download"] == 1
+        assert failed[0]["reason"].startswith(models.BLOCKED_PREFIX)
+        assert models.get_track_failure_counts(42) == {}
+
+    def test_a_failure_not_flagged_as_the_ip_still_tries_every_candidate(
+        self, tmp_path, monkeypatch,
+    ):
+        failed, _ok, _state, calls = self._run(
+            monkeypatch, tmp_path, ["Boom"], self._blocked_download,
+            search=self._three_candidates,
+        )
+        assert calls["download"] == 3
+        assert failed[0]["reason"].startswith(models.BLOCKED_PREFIX)
+
+    def test_the_same_failure_without_a_block_still_counts(
+        self, tmp_path, monkeypatch,
+    ):
+        failed, _ok, _state, _calls = self._run(
+            monkeypatch, tmp_path, ["Boom"], lambda *a, **k: self._fail(),
+        )
+        assert not failed[0]["reason"].startswith(models.BLOCKED_PREFIX)
+        assert models.get_track_failure_counts(42)["Boom"]["failures"] == 1
+
+    @pytest.mark.parametrize("cfg,control_url", [
+        ({**CFG, "vpn_rotate_on_block": False}, "http://gluetun:8000"),
+        (_PLAIN_CFG, ""),
+    ], ids=["rotation-on-block-off", "no-vpn"])
+    def test_without_a_rotation_to_come_nothing_changes(
+        self, tmp_path, monkeypatch, cfg, control_url,
+    ):
+        failed, _ok, _state, _calls = self._run(
+            monkeypatch, tmp_path, ["Boom", "Next"], self._blocked_download,
+            cfg=cfg, control_url=control_url,
+        )
+        assert len(failed) == 2  # the album carries on, as it always did
+        assert not any(
+            f["reason"].startswith(models.BLOCKED_PREFIX) for f in failed
+        )
+        assert models.get_track_failure_counts(42)["Boom"]["failures"] == 1
+
+    def test_the_tracks_not_started_yet_wait_for_the_new_ip(
+        self, tmp_path, monkeypatch,
+    ):
+        failed, succeeded, state, calls = self._run(
+            monkeypatch, tmp_path, ["A", "B", "C", "D"], self._blocked_download,
+        )
+        assert [f["title"] for f in failed] == ["A"]
+        assert succeeded == []
+        assert [t["status"] for t in state["tracks"]] == [
+            "failed", "skipped", "skipped", "skipped",
+        ]
+        assert calls == {"search": 1, "download": 1}  # no more hammering
+        assert models.get_track_failure_counts(42) == {}  # skipped: no row
+
+    def test_a_block_that_a_track_survives_does_not_stop_the_album(
+        self, tmp_path, monkeypatch,
+    ):
+        import vpn
+
+        def survives(candidate, output_path, **kwargs):
+            vpn.note_block(self.BLOCK)  # one client refused, another worked
+            return _ok_download(candidate, output_path)
+
+        failed, succeeded, state, calls = self._run(
+            monkeypatch, tmp_path, ["A", "B"], survives,
+        )
+        assert failed == [] and len(succeeded) == 2
+        assert calls["download"] == 2
+
+    def test_a_blocked_search_is_the_ips_fault_too(self, tmp_path, monkeypatch):
+        import vpn
+
+        def blocked_search():
+            vpn.note_block("HTTP Error 429: Too Many Requests")
+            return []
+
+        failed, _ok, _state, calls = self._run(
+            monkeypatch, tmp_path, ["A", "B"], lambda *a, **k: self._fail(),
+            search=blocked_search,
+        )
+        assert [f["title"] for f in failed] == ["A"]
+        assert failed[0]["reason"].startswith(models.BLOCKED_PREFIX)
+        assert calls["search"] == 1
+        assert models.get_track_failure_counts(42) == {}
+
+    def test_a_host_failure_keeps_its_own_label(self, tmp_path, monkeypatch):
+        import vpn
+
+        def host_failure(candidate, output_path, **kwargs):
+            vpn.note_block(self.BLOCK)
+            return self._fail("ffmpeg exploded", postprocess_error=True)
+
+        failed, _ok, state, _calls = self._run(
+            monkeypatch, tmp_path, ["A", "B"], host_failure,
+        )
+        assert failed[0]["reason"].startswith(models.HOST_FAILURE_PREFIX)
+        assert [t["status"] for t in state["tracks"]] == ["failed", "failed"]
+
+
+class TestBlockedAlbumMark:
+    """A foreground run that stopped on a block is remembered, so the queue
+    runner can put the album back once the VPN has a new IP."""
+
+    @pytest.fixture(autouse=True)
+    def _clean(self):
+        import processing
+        processing._blocked_albums.clear()
+        processing._block_requeues.clear()
+        yield
+        processing._blocked_albums.clear()
+        processing._block_requeues.clear()
+
+    def _blocked_run(self, monkeypatch, tmp_path, **kwargs):
+        run = TestBlockedIpFailures()
+        return run._run(
+            monkeypatch, tmp_path, ["A", "B"], run._blocked_download, **kwargs,
+        )
+
+    def test_a_blocked_run_marks_the_album(self, tmp_path, monkeypatch):
+        import processing
+        self._blocked_run(monkeypatch, tmp_path)
+        assert processing._blocked_albums == {42}
+
+    def test_a_download_client_job_is_not_marked(self, tmp_path, monkeypatch):
+        """Lidarr retries its own grabs."""
+        import processing
+        self._blocked_run(monkeypatch, tmp_path, is_client=True)
+        assert processing._blocked_albums == set()
+
+    def test_a_run_without_a_block_is_not_marked(self, tmp_path, monkeypatch):
+        import processing
+        run = TestBlockedIpFailures()
+        run._run(monkeypatch, tmp_path, ["A"], lambda *a, **k: run._fail())
+        assert processing._blocked_albums == set()
+
+    @staticmethod
+    def _album_run(monkeypatch, tmp_path, fake_download_tracks):
+        import processing
+        album = TestEarlyExitsWriteLog._album()
+        TestEarlyExitsWriteLog._wire(monkeypatch, tmp_path, album, [])
+        for name in (
+            "get_itunes_artwork", "get_cover_art_archive_artwork",
+            "get_deezer_artwork", "find_album_on_ytmusic",
+        ):
+            monkeypatch.setattr(processing, name, lambda *a, **k: None)
+        monkeypatch.setattr(
+            processing, "_resolve_track_artists", lambda *a, **k: None,
+        )
+        monkeypatch.setattr(processing, "set_permissions", lambda *a, **k: None)
+        monkeypatch.setattr(processing, "_download_tracks", fake_download_tracks)
+        monkeypatch.setattr(
+            processing, "_handle_post_download", lambda *a, **k: {"ok": 1},
+        )
+        processing._active_states.clear()
+        processing.download_process.update(processing._make_download_state())
+        return processing.process_album_download(88)
+
+    def test_a_user_stop_drops_the_mark(self, tmp_path, monkeypatch):
+        """The user stopped it: it must not come back on its own."""
+        import processing
+
+        def stopped(tracks, album_path, album_, ctx, state):
+            processing._blocked_albums.add(88)
+            state["stop"] = True
+            return [], [{"title": "Song", "track_num": 1}], 0, {}
+
+        self._album_run(monkeypatch, tmp_path, stopped)
+        assert processing._blocked_albums == set()
+
+    def test_a_blocked_run_keeps_the_mark_until_the_runner_reads_it(
+        self, tmp_path, monkeypatch,
+    ):
+        import processing
+
+        def blocked(tracks, album_path, album_, ctx, state):
+            processing._blocked_albums.add(88)
+            return [], [], 0, {}
+
+        self._album_run(monkeypatch, tmp_path, blocked)
+        assert processing._blocked_albums == {88}
+
+    def test_a_new_run_forgets_an_old_mark(self, tmp_path, monkeypatch):
+        import processing
+        processing._blocked_albums.add(88)
+        self._album_run(
+            monkeypatch, tmp_path, lambda *a, **k: ([], [], 0, {}),
+        )
+        assert processing._blocked_albums == set()
+
+
 class TestEarlyExitsWriteLog:
     @pytest.fixture(autouse=True)
     def reset_state(self):
@@ -3809,3 +4106,102 @@ class TestMultiDiscTrackNumbers:
         assert [(t["title"], t["mediumNumber"]) for t in out] == [
             ("Song", 1), ("Intro", 2),
         ]
+
+
+class TestStallWatchdog:
+    LIMIT = 30 * 60
+
+    @pytest.fixture
+    def stalled(self, monkeypatch):
+        import processing
+
+        state = processing._make_download_state()
+        state.update(
+            active=True, album_id=5, album_title="Album", artist_name="Artist",
+            tracks=[{"status": "downloading", "progress_percent": "10%"}],
+        )
+        monkeypatch.setattr(processing, "_active_states", {5: state})
+        monkeypatch.setattr(processing, "_stalls", {})
+        monkeypatch.setattr(
+            processing, "load_config", lambda: {"stall_timeout_minutes": 30},
+        )
+        calls = {"logs": [], "notes": [], "dequeued": [], "restarts": []}
+        monkeypatch.setattr(
+            processing, "_log_album_error",
+            lambda *a: calls["logs"].append(a),
+        )
+        monkeypatch.setattr(
+            processing, "send_notifications",
+            lambda *a, **k: calls["notes"].append(a),
+        )
+        monkeypatch.setattr(
+            processing.models, "dequeue_album", calls["dequeued"].append,
+        )
+        monkeypatch.setattr(
+            processing, "restart_process", lambda: calls["restarts"].append(1),
+        )
+        return processing, state, calls
+
+    def test_progress_keeps_the_album_running(self, stalled):
+        processing, state, calls = stalled
+        processing.check_stalled_downloads(now=0)
+        state["tracks"][0]["progress_percent"] = "50%"
+        processing.check_stalled_downloads(now=self.LIMIT - 1)
+        processing.check_stalled_downloads(now=2 * self.LIMIT - 2)
+        assert state["stop"] is False
+        assert calls["logs"] == []
+
+    def test_no_progress_stops_and_logs_the_album(self, stalled):
+        processing, state, calls = stalled
+        processing.check_stalled_downloads(now=0)
+        processing.check_stalled_downloads(now=self.LIMIT)
+        assert state["stop"] is True
+        assert state["tracks"][0]["skip"] is True
+        assert calls["logs"][0][0] == 5
+        assert "30 minutes" in calls["logs"][0][3]
+        assert len(calls["notes"]) == 1
+        assert calls["restarts"] == []
+
+    def test_still_stuck_after_the_grace_restarts_the_app(self, stalled):
+        processing, state, calls = stalled
+        processing.check_stalled_downloads(now=0)
+        processing.check_stalled_downloads(now=self.LIMIT)
+        state["tracks"][0]["status"] = "skipped"
+        grace = processing.STALL_RESTART_GRACE_SECONDS
+        processing.check_stalled_downloads(now=self.LIMIT + grace - 1)
+        assert calls["restarts"] == []
+        processing.check_stalled_downloads(now=self.LIMIT + grace)
+        assert calls["dequeued"] == [5]
+        assert calls["restarts"] == [1]
+
+    def test_a_stopped_album_that_ends_is_forgotten(self, stalled):
+        processing, state, calls = stalled
+        processing.check_stalled_downloads(now=0)
+        processing.check_stalled_downloads(now=self.LIMIT)
+        processing._active_states.clear()
+        processing.check_stalled_downloads(now=self.LIMIT * 3)
+        assert calls["restarts"] == []
+        assert processing._stalls == {}
+
+    def test_zero_turns_the_watchdog_off(self, stalled, monkeypatch):
+        processing, state, calls = stalled
+        monkeypatch.setattr(
+            processing, "load_config", lambda: {"stall_timeout_minutes": 0},
+        )
+        processing.check_stalled_downloads(now=0)
+        processing.check_stalled_downloads(now=10 * self.LIMIT)
+        assert state["stop"] is False
+
+
+def test_outside_the_download_hours_holds_automatic_downloads(monkeypatch):
+    import processing
+
+    monkeypatch.setattr(
+        processing, "load_config",
+        lambda: {"download_window_start": "01:00",
+                 "download_window_end": "07:00"},
+    )
+    monkeypatch.setattr(processing, "outside_download_window", lambda cfg: True)
+    assert processing.automatic_downloads_held() is True
+    monkeypatch.setattr(processing, "outside_download_window", lambda cfg: False)
+    assert processing.automatic_downloads_held() is False

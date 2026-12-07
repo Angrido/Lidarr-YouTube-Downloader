@@ -20,6 +20,8 @@ def test_run_scheduler_survives_job_exception(monkeypatch, caplog):
         raise _StopLoop()
 
     monkeypatch.setattr(scheduler.schedule, "run_pending", fake_run_pending)
+    monkeypatch.setattr(scheduler, "auto_backup", lambda: None)
+    monkeypatch.setattr(scheduler, "daily_summary", lambda: None)
     monkeypatch.setattr(scheduler.time, "sleep", lambda s: None)
     with caplog.at_level(logging.ERROR, logger="scheduler"):
         with pytest.raises(_StopLoop):
@@ -104,3 +106,60 @@ def test_interval_below_one_minute_runs_every_minute(monkeypatch, interval):
         assert [job.interval for job in schedule.get_jobs()] == [1]
     finally:
         schedule.clear()
+
+
+@pytest.fixture
+def config_dir(tmp_path, monkeypatch):
+    import db
+
+    monkeypatch.setattr(db, "DB_PATH", str(tmp_path / "app.db"))
+    db.init_db()
+    yield tmp_path
+    db.close_db()
+
+
+class TestAutoBackup:
+    def test_off_by_default(self, config_dir, monkeypatch):
+        monkeypatch.setattr(scheduler, "load_config", lambda: {})
+        assert scheduler.auto_backup() is None
+        assert not (config_dir / "backups").exists()
+
+    def test_once_a_day_and_keeps_the_newest(self, config_dir, monkeypatch):
+        import os
+
+        monkeypatch.setattr(
+            scheduler, "load_config", lambda: {"auto_backup_keep": 2},
+        )
+        day = 24 * 3600
+        written = []
+        for n in range(3):
+            now = 1_800_000_000 + n * day
+            path = scheduler.auto_backup(now=now)
+            os.utime(path, (now, now))
+            written.append(path)
+            assert scheduler.auto_backup(now=now + 60) is None
+        left = sorted(os.listdir(config_dir / "backups"))
+        assert left == sorted(os.path.basename(p) for p in written[1:])
+        conn = sqlite3.connect(written[-1])
+        assert conn.execute("SELECT MAX(version) FROM schema_version").fetchone()[0]
+        conn.close()
+
+
+class TestDailySummary:
+    def test_sent_once_after_the_hour(self, config_dir, monkeypatch):
+        from datetime import datetime
+
+        monkeypatch.setattr(
+            scheduler, "load_config", lambda: {"daily_summary_hour": 9},
+        )
+        sent = []
+        monkeypatch.setattr(
+            scheduler, "send_notifications",
+            lambda message, **kw: sent.append((message, kw["log_type"])),
+        )
+        assert scheduler.daily_summary(datetime(2026, 1, 2, 8, 59)) is False
+        assert scheduler.daily_summary(datetime(2026, 1, 2, 9, 0)) is True
+        assert scheduler.daily_summary(datetime(2026, 1, 2, 18, 0)) is False
+        assert scheduler.daily_summary(datetime(2026, 1, 3, 9, 30)) is True
+        assert [log_type for _, log_type in sent] == ["daily_summary"] * 2
+        assert sent[0][0].startswith("Last 24 hours: 0 tracks downloaded, 0 failed.")

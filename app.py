@@ -8,7 +8,6 @@ import json
 import logging
 import os
 import sqlite3
-import subprocess
 import sys
 import tempfile
 import threading
@@ -27,11 +26,17 @@ from flask import (
     send_from_directory,
 )
 
+import ytdlp_update
+
+ytdlp_update.activate()
+
+import auth
 import db
 import download_client
 import models
 from config import (
     ALLOWED_CONFIG_KEYS,
+    AUTH_CONFIG_KEYS,
     SECRET_CONFIG_KEYS,
     SECRET_MASK,
     coerce_config_value,
@@ -62,12 +67,14 @@ from processing import (
     skip_track,
     stop_download,
 )
+import processing
 import scheduler
 from scheduler import run_scheduler, setup_scheduler
 import explore_routes
 import library
 import lidarr_sync
 import manual_download
+import queue_eta
 from utils import (
     DOWNLOAD_DIR,
     InvalidRequestBody,
@@ -83,7 +90,9 @@ from utils import (
     parse_allowed_hosts,
     rate_limit_store,
     sanitize_filename,
+    thread_stacks,
 )
+import vpn
 import youtube_import
 from youtube_import import _watch_wakeup
 import logutil
@@ -105,6 +114,7 @@ app.register_blueprint(download_client.bp)
 app.register_blueprint(youtube_import.bp)
 app.register_blueprint(explore_routes.bp)
 app.register_blueprint(manual_download.bp)
+app.register_blueprint(vpn.bp)
 
 
 @app.errorhandler(InvalidRequestBody)
@@ -160,6 +170,9 @@ def _reject_cross_site_writes():
     return None
 
 
+auth.init_app(app)
+
+
 def _is_album_id(value):
     return type(value) is int and value > 0
 
@@ -182,6 +195,8 @@ def _coerce_config_updates(incoming):
 
 def _public_config(cfg):
     cfg.pop("lidarr_api_key", None)
+    for key in AUTH_CONFIG_KEYS:
+        cfg.pop(key, None)
     for key in SECRET_CONFIG_KEYS:
         if cfg.get(key):
             cfg[key] = SECRET_MASK
@@ -402,8 +417,11 @@ def api_config():
     ):
         return jsonify({"success": False, "message": "Too many requests"}), 429
     updates, _ = _coerce_config_updates(_json_object())
+    partial_before = bool(load_config().get("sync_partial_albums"))
     update_config(lambda cfg: cfg.update(updates))
     _reschedule_if_changed(updates)
+    if bool(load_config().get("sync_partial_albums")) != partial_before:
+        lidarr_sync.trigger_sync()
     if updates.get("yt_watch_playlists"):
         _watch_wakeup.set()
     return jsonify({"success": True})
@@ -467,11 +485,7 @@ def api_backup_export():
     fd, tmp = tempfile.mkstemp(suffix=".db", dir=db_dir)
     os.close(fd)
     try:
-        dst = sqlite3.connect(tmp)
-        try:
-            db.get_db().backup(dst)
-        finally:
-            dst.close()
+        db.write_backup(tmp)
     except Exception as e:
         logger.error("Backup export failed: %s", e, exc_info=True)
         try:
@@ -832,9 +846,66 @@ def api_notifications_test_ntfy():
     }), status_code
 
 
+@app.route("/api/notifications/test/apprise", methods=["POST"])
+def api_notifications_test_apprise():
+    client_ip = request.remote_addr or "unknown"
+    if not check_rate_limit(
+        f"notif_test_apprise:{client_ip}",
+        rate_limit_store,
+        window=10,
+        max_requests=3,
+    ):
+        return jsonify(
+            {"success": False, "message": "Too many test requests"}
+        ), 429
+    urls = _unmasked(_str_field(_json_object(), "urls", nullable=True))
+    if not urls:
+        urls = load_config().get("apprise_urls", "")
+    from notifications import send_apprise_test
+    result = send_apprise_test(urls)
+    status_code = 200 if result.get("success") else 400
+    return jsonify({
+        "success": result.get("success", False),
+        "message": (
+            result.get("error") or "Test message sent successfully"
+            if result.get("success")
+            else result.get("error", "Unknown error")
+        ),
+    }), status_code
+
+
 @app.route("/api/missing-albums")
 def api_missing_albums():
     return jsonify(get_missing_albums())
+
+
+@app.route("/api/albums/excluded")
+def api_excluded_albums():
+    return jsonify(models.get_excluded_albums())
+
+
+@app.route("/api/albums/<int:album_id>/exclude", methods=["POST"])
+def api_exclude_album(album_id):
+    if models.is_album_excluded(album_id):
+        return jsonify({"success": False, "message": "Already excluded"}), 409
+    album = models.get_cached_album(album_id)
+    if not album:
+        return jsonify({"success": False, "message": "Album not found"}), 404
+    with queue_lock:
+        downloading = download_process.get("album_id") == album_id
+    if downloading:
+        return jsonify(
+            {"success": False, "message": "The album is downloading now"}
+        ), 409
+    models.exclude_album(album_id, album["title"], album["artist_name"])
+    return jsonify({"success": True})
+
+
+@app.route("/api/albums/<int:album_id>/include", methods=["POST"])
+def api_include_album(album_id):
+    if not models.include_album(album_id):
+        return jsonify({"success": False, "message": "Not excluded"}), 404
+    return jsonify({"success": True})
 
 
 @app.route("/api/sync/status")
@@ -995,6 +1066,7 @@ def api_cookies_test():
             "skip_download": True,
             "cookiefile": snapshot,
             "extract_flat": False,
+            **vpn.ytdlp_opts(),
         }
         with yt_dlp.YoutubeDL(ydl_opts) as ydl:
             # "Me at the zoo" - first YouTube video, never region-locked.
@@ -1104,23 +1176,18 @@ def api_ytdlp_version():
     return jsonify({"version": get_ytdlp_version()})
 
 
-def _pip_update_ytdlp():
+def _update_ytdlp(latest=None):
     old_version = get_ytdlp_version()
+    latest = latest or _get_ytdlp_pypi_version()
+    if not latest:
+        return None, None, "Could not reach PyPI"
+    if ytdlp_update.version_key(latest) <= ytdlp_update.version_key(old_version):
+        return old_version, old_version, None
     try:
-        result = subprocess.run(
-            [sys.executable, "-m", "pip", "install", "-U", "yt-dlp[default]"],
-            capture_output=True,
-            text=True,
-            timeout=120,
-        )
-        if result.returncode != 0:
-            return None, None, result.stderr[-500:] if result.stderr else "pip failed"
-        new_version = get_ytdlp_version()
-        return old_version, new_version, None
-    except subprocess.TimeoutExpired:
-        return None, None, "Update timed out (120s)"
+        ytdlp_update.install(latest)
     except Exception as e:
-        return None, None, str(e)
+        return None, None, str(e)[:500]
+    return old_version, latest, None
 
 
 @app.route("/api/ytdlp/update", methods=["POST"])
@@ -1135,7 +1202,7 @@ def api_ytdlp_update():
                 "message": "Update already in progress or rate limited",
             }
         ), 429
-    old_version, new_version, error = _pip_update_ytdlp()
+    old_version, new_version, error = _update_ytdlp()
     if error:
         return jsonify({"success": False, "message": error})
     updated = old_version != new_version
@@ -1203,7 +1270,15 @@ def api_download_stop():
         f"stop:{client_ip}", rate_limit_store, window=5, max_requests=3
     ):
         return jsonify({"success": False, "message": "Too many requests"}), 429
-    stop_download()
+    body = request.get_json(silent=True)
+    clear_queue = True
+    if isinstance(body, dict) and "clear_queue" in body:
+        if not isinstance(body["clear_queue"], bool):
+            return jsonify(
+                {"success": False, "message": "clear_queue must be a boolean"}
+            ), 400
+        clear_queue = body["clear_queue"]
+    stop_download(clear_queue=clear_queue)
     return jsonify({"success": True})
 
 
@@ -1244,6 +1319,7 @@ def api_download_stream():
     def generate():
         start_time = time.time()
         last_queue_json = None
+        queue_data, queue_fp, queue_at = None, None, 0.0
         try:
             while True:
                 if time.time() - start_time > sse_timeout:
@@ -1251,7 +1327,12 @@ def api_download_stream():
                 # Queue + Lidarr lookups run WITHOUT queue_lock: they do
                 # blocking network I/O and must never stall the download
                 # worker, stop or skip-track (which hold queue_lock).
-                queue_data = _queue_items()
+                # Rebuild the queue only when its cheap fingerprint moves, or
+                # every 10 s so titles Lidarr resolved later still appear.
+                fp = models.queue_fingerprint()
+                if fp != queue_fp or time.time() - queue_at > 10:
+                    queue_data = _queue_items()
+                    queue_fp, queue_at = fp, time.time()
                 # Deep-copied snapshot of the live download state.
                 status = get_download_status()
                 tracks = status.get("tracks", [])
@@ -1642,6 +1723,30 @@ def api_stats():
     )
 
 
+@app.route("/api/debug/threads")
+def api_debug_threads():
+    stalls = processing.stalled_downloads()
+    header = "".join(
+        f"Album {s['album_id']}: no progress for {s['idle_seconds']} s"
+        f"{' (stopping)' if s['stopping'] else ''}\n"
+        for s in stalls
+    )
+    return Response(
+        header + "\n" + thread_stacks(), mimetype="text/plain",
+    )
+
+
+@app.route("/api/queue/eta")
+def api_queue_eta():
+    """Time left on the queue: tracks waiting, measured pace, an interval."""
+    client_ip = request.remote_addr or "unknown"
+    if not check_rate_limit(
+        f"queue_eta:{client_ip}", rate_limit_store, window=2, max_requests=10
+    ):
+        return jsonify({"error": "Too many requests"}), 429
+    return jsonify(queue_eta.estimate(restarting=restart_pending.is_set()))
+
+
 @app.route("/api/insights")
 def api_insights():
     days = request.args.get("days", 30, type=int)
@@ -1843,6 +1948,7 @@ def api_youtube_search():
         ydl_opts["cookiefile"] = cookiefile
     if config.get("yt_force_ipv4", True):
         ydl_opts["source_address"] = "0.0.0.0"
+    ydl_opts.update(vpn.ytdlp_opts(config))
     pc = config.get("yt_player_client", "android")
     if pc:
         ydl_opts["extractor_args"] = {"youtube": {"player_client": [pc]}}
@@ -1946,6 +2052,7 @@ def api_youtube_stream():
             ydl_opts["cookiefile"] = cookiefile
         if config.get("yt_force_ipv4", True):
             ydl_opts["source_address"] = "0.0.0.0"
+        ydl_opts.update(vpn.ytdlp_opts(config))
         pc = config.get("yt_player_client", "android")
         if pc:
             ydl_opts["extractor_args"] = {"youtube": {"player_client": [pc]}}
@@ -2008,6 +2115,7 @@ def _proxy_audio_stream(sanitized_url, http_headers, range_header):
             headers=proxy_headers,
             stream=True,
             timeout=30,
+            proxies=vpn.requests_proxies(),
         )
         resp_headers = {
             "Content-Type": upstream.headers.get("Content-Type", "audio/webm"),
@@ -2042,6 +2150,9 @@ def _sanitize_stream_url(stream_url):
     )
 
 
+_THUMBNAIL_MAX_REDIRECTS = 3
+
+
 @app.route("/api/thumbnail")
 def api_thumbnail_proxy():
     """Proxy a thumbnail image through the server to avoid CORS/hotlink issues."""
@@ -2053,33 +2164,42 @@ def api_thumbnail_proxy():
     if not _is_safe_stream_url(url):
         return _text_error("Invalid thumbnail URL", 400)
     try:
-        resp = http_requests.get(
-            url,
-            timeout=10,
-            stream=True,
-            headers={
-                "User-Agent": (
-                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-                    "AppleWebKit/537.36 (KHTML, like Gecko) "
-                    "Chrome/120.0.0.0 Safari/537.36"
-                ),
-                "Referer": "https://music.youtube.com/",
-                "Accept": "image/webp,image/apng,image/*,*/*;q=0.8",
-            },
-        )
-        if resp.status_code != 200:
+        for _ in range(_THUMBNAIL_MAX_REDIRECTS + 1):
+            resp = http_requests.get(
+                url,
+                timeout=10,
+                stream=True,
+                allow_redirects=False,
+                headers={
+                    "User-Agent": (
+                        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                        "AppleWebKit/537.36 (KHTML, like Gecko) "
+                        "Chrome/120.0.0.0 Safari/537.36"
+                    ),
+                    "Referer": "https://music.youtube.com/",
+                    "Accept": "image/webp,image/apng,image/*,*/*;q=0.8",
+                },
+            )
+            if not resp.is_redirect:
+                break
+            url = urllib.parse.urljoin(url, resp.headers.get("Location", ""))
+            resp.close()
+            if not _is_safe_stream_url(url):
+                return _text_error("Invalid thumbnail URL", 400)
+        content_type = resp.headers.get("Content-Type", "image/jpeg")
+        if resp.status_code != 200 or not content_type.startswith("image/"):
             logger.debug(
-                "Thumbnail proxy upstream %d for %s",
-                resp.status_code, url[:120],
+                "Thumbnail proxy upstream %d (%s) for %s",
+                resp.status_code, content_type[:40], url[:120],
             )
             return _text_error("Failed to fetch thumbnail", 502)
-        content_type = resp.headers.get("Content-Type", "image/jpeg")
         return Response(
             resp.content,
             status=200,
             headers={
                 "Content-Type": content_type,
                 "Cache-Control": "public, max-age=86400",
+                "X-Content-Type-Options": "nosniff",
             },
         )
     except Exception as e:
@@ -2110,23 +2230,27 @@ def _startup_ytdlp_update():
     if not latest:
         logger.warning("Could not reach PyPI to check yt-dlp version")
         return
-    if current == latest:
+    if ytdlp_update.version_key(latest) <= ytdlp_update.version_key(current):
         logger.info("yt-dlp %s is up to date", current)
         return
     logger.info("Updating yt-dlp %s -> %s...", current, latest)
-    _, new_version, error = _pip_update_ytdlp()
+    _, new_version, error = _update_ytdlp(latest)
     if error:
         logger.warning("yt-dlp update failed: %s", error)
         return
     logger.info("yt-dlp updated %s -> %s, restarting...", current, new_version)
-    # Hold the queue, then let a download that started during pip finish:
+    # Hold the queue, then let a download that started during the update finish:
     # os.execv would kill it, and its queue entry is already gone.
     restart_pending.set()
     if any_download_active():
         logger.info("Restart deferred until the current download finishes")
         while any_download_active():
             time.sleep(5)
-    _exec_restart()
+    try:
+        _exec_restart()
+    except OSError:
+        logger.exception("Restart after the yt-dlp update failed")
+        restart_pending.clear()
 
 
 if __name__ == "__main__":
@@ -2136,6 +2260,7 @@ if __name__ == "__main__":
         DOWNLOAD_DIR if DOWNLOAD_DIR else "Not set (check DOWNLOAD_PATH env)",
     )
     db.init_db()
+    processing.restart_process = _exec_restart
     models.reset_downloading_to_queued()
     download_client.restore_jobs()
     preload_ytdlp_plugins_quietly()

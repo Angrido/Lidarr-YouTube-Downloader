@@ -3,13 +3,15 @@
 import logging
 import os
 import sqlite3
+import sys
 import threading
 import time
+import traceback
 
 logger = logging.getLogger(__name__)
 
 DB_PATH = "/config/lidarr-downloader.db"
-SCHEMA_VERSION = 12
+SCHEMA_VERSION = 14
 
 # Tables a database must already hold at a given schema version (table →
 # version that introduced it). Migrations ALTER them and startup reads them,
@@ -38,6 +40,15 @@ _DOWNLOAD_CLIENT_JOBS_DDL = """
         )
 """
 
+_EXCLUDED_ALBUMS_DDL = """
+        CREATE TABLE IF NOT EXISTS excluded_albums (
+            album_id INTEGER PRIMARY KEY,
+            title TEXT DEFAULT '',
+            artist_name TEXT DEFAULT '',
+            excluded_at REAL NOT NULL DEFAULT 0
+        )
+"""
+
 _ALBUM_SOURCE_HINTS_DDL = """
         CREATE TABLE IF NOT EXISTS album_source_hints (
             album_id INTEGER PRIMARY KEY,
@@ -49,14 +60,193 @@ _ALBUM_SOURCE_HINTS_DDL = """
 """
 
 
+class _Txn:
+    """One open write transaction, as seen by ``lock_holders``."""
+
+    __slots__ = ("ident", "name", "started", "sql", "running")
+
+    def __init__(self, sql):
+        thread = threading.current_thread()
+        self.ident = thread.ident
+        self.name = thread.name
+        self.started = time.monotonic()
+        self.sql = (sql or "")[:120]
+        self.running = True
+
+
+# Write transactions open right now, by connection. A lock timeout asks this
+# who holds the lock instead of leaving the cause a guess.
+_open_writes = {}
+_open_writes_lock = threading.Lock()
+_WRITE_VERBS = ("INSERT", "UPDATE", "DELETE", "REPLACE")
+_REPORT_EVERY = 10.0  # seconds between two "who holds the lock" reports
+_HOLDER_MIN_AGE = 1.0  # younger transactions are ordinary, not a holder
+_last_report = 0.0
+
+
+def _is_write(sql):
+    return isinstance(sql, str) and sql.lstrip()[:7].upper().startswith(_WRITE_VERBS)
+
+
+def lock_holders(skip_ident=None, min_age=1.0, depth=6):
+    """Open write transactions of other threads older than ``min_age`` seconds.
+
+    Each entry says how long it has been open, whether the thread is running a
+    statement or sitting idle inside the transaction (the usual leak: a write
+    that was never committed), the last statement, and where in the code the
+    thread is now.
+    """
+    now = time.monotonic()
+    with _open_writes_lock:
+        entries = list(_open_writes.values())
+    frames = sys._current_frames()
+    holders = []
+    for txn in entries:
+        age = now - txn.started
+        if txn.ident == skip_ident or age < min_age:
+            continue
+        frame = frames.get(txn.ident)
+        where = ""
+        if frame is not None:
+            where = " <- ".join(
+                f"{os.path.basename(f.filename)}:{f.lineno} {f.name}"
+                for f in reversed(traceback.extract_stack(frame)[-depth:])
+            )
+        holders.append({
+            "thread": txn.name,
+            "age": round(age, 1),
+            "state": "running a statement" if txn.running else "idle in a transaction",
+            "last_sql": txn.sql,
+            "where": where,
+        })
+    return sorted(holders, key=lambda h: -h["age"])
+
+
+def _report_lock_holders(skip_ident):
+    """Log who holds the write lock after a lock timeout (at most every 10 s)."""
+    global _last_report
+    now = time.monotonic()
+    if now - _last_report < _REPORT_EVERY:
+        return
+    _last_report = now
+    holders = lock_holders(skip_ident=skip_ident, min_age=_HOLDER_MIN_AGE)
+    if holders:
+        logger.warning(
+            "database is locked; write transactions open on other threads: %s",
+            "; ".join(
+                f"{h['thread']} {h['state']} for {h['age']}s "
+                f"[{h['where']}] last: {h['last_sql']}"
+                for h in holders
+            ),
+        )
+    else:
+        logger.warning(
+            "database is locked and no other thread of this process has a "
+            "write transaction open: the lock is held by another process, or a "
+            "statement is stalled on the disk"
+        )
+
+
+class _Connection(sqlite3.Connection):
+    """A connection that does not stay stuck after "database is locked".
+
+    Threads keep one connection for their whole life. Python opens an implicit
+    transaction before a write, and when that write fails on a lock timeout the
+    transaction stays open. The next read on the connection (the queue lookup)
+    then takes a WAL snapshot that the open transaction never releases, so as
+    soon as any other connection commits, every write on this one fails at once
+    with the same error, even with the database idle. The thread that starts
+    the queued albums has a single connection: one lock timeout stopped the
+    queue until the app was restarted.
+
+    A statement that fails on a lock therefore rolls the transaction back (the
+    caller sees the error and never reaches its commit anyway, so nothing that
+    was meant to persist is lost). Other errors leave it alone. The same
+    failure also logs which other threads hold a write transaction open
+    (``lock_holders``), because the lock timeout alone does not say who the
+    holder is.
+    """
+
+    def _begin(self, sql):
+        txn = _open_writes.get(id(self))
+        if txn is not None:
+            txn.running = True
+            txn.sql = (sql or "")[:120]
+        elif _is_write(sql):
+            with _open_writes_lock:
+                _open_writes[id(self)] = _Txn(sql)
+
+    def _end(self):
+        if self.in_transaction:
+            txn = _open_writes.get(id(self))
+            if txn is None:
+                with _open_writes_lock:
+                    _open_writes[id(self)] = _Txn("")
+                txn = _open_writes[id(self)]
+            txn.running = False
+        elif id(self) in _open_writes:
+            with _open_writes_lock:
+                _open_writes.pop(id(self), None)
+
+    def _after_lock_error(self, error):
+        if "locked" not in str(error):
+            return
+        _report_lock_holders(threading.get_ident())
+        if self.in_transaction:
+            self.rollback()
+
+    def execute(self, sql, *args, **kwargs):
+        self._begin(sql)
+        try:
+            return super().execute(sql, *args, **kwargs)
+        except sqlite3.OperationalError as e:
+            self._after_lock_error(e)
+            raise
+        finally:
+            self._end()
+
+    def executemany(self, sql, *args, **kwargs):
+        self._begin(sql)
+        try:
+            return super().executemany(sql, *args, **kwargs)
+        except sqlite3.OperationalError as e:
+            self._after_lock_error(e)
+            raise
+        finally:
+            self._end()
+
+    def commit(self):
+        try:
+            super().commit()
+        finally:
+            self._end()
+
+    def rollback(self):
+        try:
+            super().rollback()
+        finally:
+            self._end()
+
+    def close(self):
+        with _open_writes_lock:
+            _open_writes.pop(id(self), None)
+        super().close()
+
+
 def get_db():
     """Return a thread-local SQLite connection, creating one if needed."""
     if not hasattr(_local, "connection") or _local.connection is None:
-        _local.connection = sqlite3.connect(DB_PATH, timeout=30.0)
+        _local.connection = sqlite3.connect(
+            DB_PATH, timeout=30.0, factory=_Connection,
+        )
         _local.connection.row_factory = sqlite3.Row
         _local.connection.execute("PRAGMA journal_mode=WAL")
         _local.connection.execute("PRAGMA busy_timeout=30000")
         _local.connection.execute("PRAGMA foreign_keys=ON")
+        # Cut the WAL file back after a checkpoint. Without a limit it only
+        # ever grows (it reached 9 GB when a checkpoint was blocked), which
+        # also makes a restart's recovery slow.
+        _local.connection.execute("PRAGMA journal_size_limit=67108864")
     return _local.connection
 
 
@@ -242,6 +432,7 @@ def _ensure_current_tables(conn):
     """)
     conn.execute(_DOWNLOAD_CLIENT_JOBS_DDL)
     conn.execute(_ALBUM_SOURCE_HINTS_DDL)
+    conn.execute(_EXCLUDED_ALBUMS_DDL)
     conn.commit()
 
 
@@ -533,6 +724,72 @@ def _migrate_v11_to_v12(conn):
     conn.execute(_ALBUM_SOURCE_HINTS_DDL)
 
 
+_V13_COLUMNS = (
+    ("recording_id", "TEXT DEFAULT ''"),
+    ("video_id", "TEXT DEFAULT ''"),
+    ("file_path", "TEXT DEFAULT ''"),
+    ("file_size", "INTEGER DEFAULT 0"),
+    ("reused_from", "INTEGER DEFAULT 0"),
+)
+
+
+def write_backup(dst_path):
+    dst = sqlite3.connect(dst_path)
+    try:
+        get_db().backup(dst)
+    finally:
+        dst.close()
+
+
+def _migrate_v13_to_v14(conn):
+    conn.execute(_EXCLUDED_ALBUMS_DDL)
+
+
+def _migrate_v12_to_v13(conn):
+    """Identify each stored track so the same one is never fetched twice.
+
+    ``recording_id`` is the MusicBrainz recording the row stands for,
+    ``video_id`` the YouTube video it came from, ``file_path`` /
+    ``file_size`` the file that was written and ``reused_from`` the
+    ``track_downloads.id`` it was copied from instead of downloaded
+    (0 = downloaded). Existing successes are backfilled from what they
+    already carry: the AcoustID recording id and the video id inside the
+    URL. Safe to run twice (columns are added only when missing and the
+    backfill only fills empty values).
+    """
+    from utils import video_id_from_url
+
+    have = {row[1] for row in conn.execute("PRAGMA table_info(track_downloads)")}
+    for name, ddl in _V13_COLUMNS:
+        if name not in have:
+            conn.execute(f"ALTER TABLE track_downloads ADD COLUMN {name} {ddl}")
+    conn.execute(
+        "UPDATE track_downloads SET recording_id = acoustid_recording_id"
+        " WHERE success = 1 AND COALESCE(recording_id, '') = ''"
+        " AND COALESCE(acoustid_recording_id, '') != ''"
+    )
+    rows = conn.execute(
+        "SELECT id, youtube_url FROM track_downloads"
+        " WHERE success = 1 AND COALESCE(video_id, '') = ''"
+        " AND COALESCE(youtube_url, '') != ''"
+    ).fetchall()
+    updates = [
+        (vid, row[0]) for row in rows
+        if (vid := video_id_from_url(row[1]))
+    ]
+    conn.executemany(
+        "UPDATE track_downloads SET video_id = ? WHERE id = ?", updates,
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_track_dl_recording_id"
+        " ON track_downloads(recording_id) WHERE recording_id != ''"
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_track_dl_video_id"
+        " ON track_downloads(video_id) WHERE video_id != ''"
+    )
+
+
 def _run_migrations(conn, current_version):
     """Run any pending schema migrations sequentially."""
     migrations = {
@@ -547,6 +804,8 @@ def _run_migrations(conn, current_version):
         10: _migrate_v9_to_v10,
         11: _migrate_v10_to_v11,
         12: _migrate_v11_to_v12,
+        13: _migrate_v12_to_v13,
+        14: _migrate_v13_to_v14,
     }
     pending = [v for v in sorted(migrations) if current_version < v]
     if pending:

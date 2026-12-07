@@ -495,6 +495,13 @@ def test_file_bool_strings_coerced(temp_config):
     ("forbidden_words", ["a"], ["a"]),
     ("audio_format", "m4a", "m4a"),
     ("audio_format", " Opus ", "opus"),
+    ("stall_timeout_minutes", "45", 45),
+    ("stall_timeout_minutes", 0, 0),
+    ("yt_rate_limit_kbs", "2048", 2048),
+    ("download_window_start", " 01:30 ", "01:30"),
+    ("download_window_end", "", ""),
+    ("auto_backup_keep", "7", 7),
+    ("daily_summary_hour", 0, 0),
 ])
 def test_coerce_config_value_valid(key, raw, expected):
     assert config.coerce_config_value(key, raw) == expected
@@ -519,6 +526,14 @@ def test_coerce_config_value_valid(key, raw, expected):
     ("audio_format", "wav"),
     ("audio_format", ""),
     ("audio_format", None),
+    ("stall_timeout_minutes", -1),
+    ("stall_timeout_minutes", 1441),
+    ("yt_rate_limit_kbs", -1),
+    ("download_window_start", "24:00"),
+    ("download_window_start", "7:00"),
+    ("download_window_end", 700),
+    ("auto_backup_keep", 61),
+    ("daily_summary_hour", 24),
 ])
 def test_coerce_config_value_invalid(key, raw):
     with pytest.raises(ValueError):
@@ -583,3 +598,68 @@ def test_load_config_normalizes_audio_format(temp_config, raw, expected):
 def test_audio_format_env_is_normalized(temp_config, monkeypatch):
     monkeypatch.setenv("AUDIO_FORMAT", "../../x")
     assert config.load_config()["audio_format"] == "mp3"
+
+
+class TestNewKeys:
+    @pytest.mark.parametrize("value, expected", [
+        ("YouTube", "youtube"), (" from-yt ", "from-yt"), ("", ""),
+    ])
+    def test_lidarr_tag_valid(self, value, expected):
+        assert config.coerce_config_value("lidarr_tag", value) == expected
+
+    @pytest.mark.parametrize("value", ["you tube", "tag!", 3, "x" * 51])
+    def test_lidarr_tag_invalid(self, value):
+        with pytest.raises(ValueError):
+            config.coerce_config_value("lidarr_tag", value)
+
+    def test_bad_lidarr_tag_in_file_is_dropped(self, temp_config):
+        with open(temp_config, "w") as f:
+            json.dump({"lidarr_tag": "Not Valid"}, f)
+        assert config.load_config()["lidarr_tag"] == ""
+
+    def test_apprise_keys(self):
+        assert "apprise_urls" in config.SECRET_CONFIG_KEYS
+        assert "spotify_client_secret" in config.SECRET_CONFIG_KEYS
+        assert config.coerce_config_value("apprise_enabled", "true") is True
+        assert config.coerce_config_value("apprise_log_types", ["album_error"]) == ["album_error"]
+
+    def test_auth_keys_not_settable_through_api(self):
+        for key in config.AUTH_CONFIG_KEYS:
+            assert key not in config.ALLOWED_CONFIG_KEYS
+
+    def test_auth_keys_persist(self, temp_config):
+        config.update_config(lambda c: c.update(auth_enabled=True, auth_username="u", auth_password_hash="h"))
+        loaded = config.load_config()
+        assert loaded["auth_enabled"] is True
+        assert loaded["auth_username"] == "u"
+
+
+def test_dedupe_keys_are_allowed_and_coerced():
+    from config import ALLOWED_CONFIG_KEYS, coerce_config_value
+    assert {"dedupe_mode", "dedupe_same_album", "dedupe_cross_album"} \
+        <= ALLOWED_CONFIG_KEYS
+    for mode in ("off", "log", "reuse"):
+        assert coerce_config_value("dedupe_mode", mode) == mode
+    for mode in ("skip", "copy"):
+        assert coerce_config_value("dedupe_same_album", mode) == mode
+    assert coerce_config_value("dedupe_cross_album", False) is False
+    for bad in ("on", "", None, "REUSE", True):
+        with pytest.raises(ValueError):
+            coerce_config_value("dedupe_mode", bad)
+    for bad in ("hardlink", "", None):
+        with pytest.raises(ValueError):
+            coerce_config_value("dedupe_same_album", bad)
+
+
+def test_dedupe_defaults_are_safe_and_bad_file_values_fall_back(temp_config):
+    cfg = config.load_config()
+    # "log" only records what would be reused: the safe default.
+    assert cfg["dedupe_mode"] == "log"
+    assert cfg["dedupe_same_album"] == "skip"
+    assert cfg["dedupe_cross_album"] is True
+    with open(temp_config, "w") as f:
+        json.dump({"dedupe_mode": "hardlink", "dedupe_same_album": "x"}, f)
+    config.invalidate_config_cache()
+    cfg = config.load_config()
+    assert cfg["dedupe_mode"] == "log"
+    assert cfg["dedupe_same_album"] == "skip"

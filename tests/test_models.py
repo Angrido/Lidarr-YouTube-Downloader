@@ -203,6 +203,61 @@ def test_get_history_count_today():
     assert models.get_history_count_today() == 1
 
 
+def test_get_history_count_today_uses_the_timestamp_index():
+    """/api/stats runs this on every poll: it must not scan the whole table.
+
+    Without statistics SQLite picks the (album_id, success) index and walks all
+    of it; the query is pinned to the timestamp index instead.
+    """
+    import db
+
+    models.add_track_download(
+        album_id=1, album_title="A", artist_name="A",
+        track_title="T1", track_number=1, success=True,
+        error_message="", youtube_url="", youtube_title="",
+        match_score=0.0, duration_seconds=0,
+        album_path="", lidarr_album_path="", cover_url="",
+    )
+    conn = db.get_db()
+    seen = []
+    conn.set_trace_callback(seen.append)
+    try:
+        assert models.get_history_count_today() == 1
+    finally:
+        conn.set_trace_callback(None)
+    select = next(q for q in seen if "COUNT(DISTINCT album_id)" in q)
+    plan = " ".join(r[3] for r in conn.execute("EXPLAIN QUERY PLAN " + select))
+    assert "idx_track_dl_timestamp" in plan
+    assert "idx_track_dl_album_id_success" not in plan
+
+
+def test_recent_window_album_id_queries_use_the_timestamp_index():
+    """The scheduler and every Newznab search run these over a short window."""
+    import db
+
+    models.add_track_download(
+        album_id=1, album_title="A", artist_name="A",
+        track_title="T1", track_number=1, success=True,
+        error_message="", youtube_url="", youtube_title="",
+        match_score=0.0, duration_seconds=0,
+        album_path="", lidarr_album_path="/music/A", cover_url="",
+    )
+    conn = db.get_db()
+    seen = []
+    conn.set_trace_callback(seen.append)
+    try:
+        since = time.time() - 60
+        assert models.get_history_album_ids_since(since) == {1}
+        assert models.get_recent_library_copy_album_ids(since) == {1}
+    finally:
+        conn.set_trace_callback(None)
+    selects = [q for q in seen if q.startswith("SELECT DISTINCT album_id")]
+    assert len(selects) == 2
+    for select in selects:
+        plan = " ".join(r[3] for r in conn.execute("EXPLAIN QUERY PLAN " + select))
+        assert "idx_track_dl_timestamp" in plan, select
+
+
 def test_get_history_album_ids_since():
     now = time.time()
     models.add_track_download(
@@ -405,6 +460,14 @@ def test_enqueue_and_get_queue():
     assert len(queue) == 2
     assert queue[0]["album_id"] == 10
     assert queue[1]["album_id"] == 20
+
+
+def test_get_queued_entries_skips_downloading_rows():
+    models.enqueue_album(10)
+    models.enqueue_album(20, force=True)
+    models.enqueue_album(30)
+    models.set_queue_status(10, models.QUEUE_STATUS_DOWNLOADING)
+    assert models.get_queued_entries() == [(20, True), (30, False)]
 
 
 def test_enqueue_front_goes_to_the_head():
@@ -1204,6 +1267,21 @@ def test_get_stuck_tracks_groups_and_filters(monkeypatch):
     assert len(models.get_stuck_tracks(limit=1)) == 1
 
 
+def test_blocked_ip_failures_do_not_count_toward_the_backoff():
+    _add_dl(album_id=1, track_title="Song", success=False,
+            error_message="No match")
+    for _ in range(3):
+        _add_dl(album_id=1, track_title="Song", success=False,
+                error_message=models.BLOCKED_PREFIX + ": All candidate"
+                " downloads failed (tried 3 candidates)")
+    assert models.get_track_failure_counts(1)["Song"]["failures"] == 1
+    assert models.get_stuck_tracks(min_failures=2) == []
+    # Only blocked attempts: nothing to back off from at all.
+    _add_dl(album_id=2, track_title="Other", success=False,
+            error_message=models.BLOCKED_PREFIX + ": No suitable match")
+    assert models.get_track_failure_counts(2) == {}
+
+
 def test_album_source_hint_roundtrip_and_upsert():
     assert models.get_album_source_hint(7) is None
     assert models.set_album_source_hint(7, "OLAK5uy_first", "MPREb_one")
@@ -1307,3 +1385,192 @@ def test_cached_missing_albums_summary_has_library_fields():
             "images": [],
         },
     ]
+
+
+# --- Recording identity (schema 13) ---
+
+_REC = "11111111-1111-1111-1111-111111111111"
+_OTHER_REC = "22222222-2222-2222-2222-222222222222"
+
+
+def _store(album_id, rec, *, verified=True):
+    return models.add_track_download(
+        album_id=album_id, album_title="A", artist_name="B", track_title="C",
+        track_number=1, success=True, error_message="", youtube_url="",
+        youtube_title="", match_score=1, duration_seconds=1, album_path="",
+        lidarr_album_path="", cover_url="", recording_id=rec,
+        acoustid_recording_id=rec if verified else "",
+    )
+
+
+def test_add_track_download_stores_identity_columns():
+    rid = models.add_track_download(
+        album_id=1, album_title="A", artist_name="B", track_title="C",
+        track_number=1, success=True, error_message="",
+        youtube_url="https://music.youtube.com/watch?v=abcdefghijk&x=1",
+        youtube_title="", match_score=1, duration_seconds=1,
+        album_path="", lidarr_album_path="", cover_url="",
+        recording_id=f" {_REC.upper()} ", file_path="/d/01 - C.mp3",
+        file_size=1234, reused_from=9)
+    row = db.get_db().execute(
+        "SELECT recording_id, video_id, file_path, file_size, reused_from"
+        " FROM track_downloads WHERE id = ?", (rid,)).fetchone()
+    assert tuple(row) == (_REC, "abcdefghijk", "/d/01 - C.mp3", 1234, 9)
+
+
+def test_identity_columns_default_to_empty_for_old_callers():
+    models.add_track_download(
+        album_id=1, album_title="A", artist_name="B", track_title="C",
+        track_number=1, success=False, error_message="x", youtube_url="",
+        youtube_title="", match_score=0, duration_seconds=0,
+        album_path="", lidarr_album_path="", cover_url="")
+    row = db.get_db().execute(
+        "SELECT recording_id, video_id, file_path, file_size, reused_from"
+        " FROM track_downloads").fetchone()
+    assert tuple(row) == ("", "", "", 0, 0)
+
+
+def test_verified_sources_need_the_fingerprint_to_match():
+    ok = _store(1, _REC)
+    _store(2, _REC, verified=False)
+    _store(3, _OTHER_REC)
+    assert [s["id"] for s in models.get_verified_sources(_REC)] == [ok]
+
+
+def test_verified_sources_ignore_failures():
+    rid = _store(1, _REC)
+    db.get_db().execute(
+        "UPDATE track_downloads SET success = 0 WHERE id = ?", (rid,))
+    db.get_db().commit()
+    assert models.get_verified_sources(_REC) == []
+
+
+def test_newest_source_first_and_empty_id_finds_nothing():
+    a = _store(1, _REC)
+    b = _store(2, _REC)
+    db.get_db().execute(
+        "UPDATE track_downloads SET timestamp = timestamp + 100"
+        " WHERE id = ?", (b,))
+    db.get_db().commit()
+    assert [s["id"] for s in models.get_verified_sources(_REC)] == [b, a]
+    assert models.get_verified_sources("") == []
+
+
+def test_recent_library_copies_are_successful_copies_since_the_cutoff():
+    import time as _t
+    now = _t.time()
+
+    def add(album_id, library, success=True, age=0):
+        rid = models.add_track_download(
+            album_id=album_id, album_title="A", artist_name="B",
+            track_title="C", track_number=1, success=success,
+            error_message="", youtube_url="", youtube_title="",
+            match_score=1, duration_seconds=1, album_path="",
+            lidarr_album_path=library, cover_url="")
+        db.get_db().execute(
+            "UPDATE track_downloads SET timestamp = ? WHERE id = ?",
+            (now - age, rid))
+        db.get_db().commit()
+
+    add(1, "/m/a")
+    add(2, "/m/b", age=7200)
+    add(3, "")
+    add(4, "/m/d", success=False)
+    add(-5, "/m/e")  # playlist import
+    assert models.get_recent_library_copy_album_ids(now - 3600) == {1}
+
+
+def test_library_folders_newest_first_without_blanks():
+    import time as _t
+    for album_id, path, age in ((1, "/m/old", 500), (1, "/m/new", 10),
+                                (1, "", 1), (2, "/m/other", 1)):
+        rid = models.add_track_download(
+            album_id=album_id, album_title="A", artist_name="B",
+            track_title="C", track_number=1, success=True,
+            error_message="", youtube_url="", youtube_title="",
+            match_score=1, duration_seconds=1, album_path="",
+            lidarr_album_path=path, cover_url="")
+        db.get_db().execute(
+            "UPDATE track_downloads SET timestamp = ? WHERE id = ?",
+            (_t.time() - age, rid))
+    db.get_db().commit()
+    assert models.get_library_folders(1) == ["/m/new", "/m/old"]
+
+
+def test_enqueue_albums_appends_in_order_and_skips_duplicates():
+    models.enqueue_album(10)
+    assert models.enqueue_albums([20, 10, 30]) == 2
+    assert [r["album_id"] for r in models.get_queue()] == [10, 20, 30]
+    assert [r["position"] for r in models.get_queue()] == [1, 2, 3]
+
+
+def test_dequeue_renumbers_positions_from_one():
+    for aid in (10, 20, 30):
+        models.enqueue_album(aid)
+    models.dequeue_album(10)
+    rows = models.get_queue()
+    assert [(r["album_id"], r["position"]) for r in rows] == [(20, 1), (30, 2)]
+
+
+def test_history_total_matches_filtered_and_unfiltered_lists():
+    for album, ok in ((1, True), (1, False), (2, True)):
+        models.add_track_download(
+            album_id=album, album_title=f"A{album}", artist_name="X",
+            track_title=f"T{album}{ok}", track_number=1, success=ok,
+            error_message="", youtube_url="", youtube_title="",
+            match_score=0.0, duration_seconds=0,
+            album_path="", lidarr_album_path="", cover_url="",
+        )
+    everything = models.get_album_history()
+    assert everything["total"] == len(everything["items"]) == 2
+    partial = models.get_album_history(outcome="partial")
+    assert partial["total"] == len(partial["items"]) == 1
+    assert partial["counts"]["partial"] == 1
+
+
+# --- Excluded albums ---
+
+
+def _cache_two_albums():
+    models.upsert_missing_album(
+        {"id": 1, "title": "Keep", "artist": {"artistName": "A"}}, run_id=1,
+    )
+    models.upsert_missing_album(
+        {"id": 2, "title": "Skip", "artist": {"artistName": "B"}}, run_id=1,
+    )
+
+
+def test_excluded_album_leaves_library_index_and_queue():
+    _cache_two_albums()
+    models.enqueue_album(2)
+    assert {a["album_id"] for a in models.get_cached_album_index()} == {1, 2}
+    models.exclude_album(2, "Skip", "B")
+    assert [a["id"] for a in models.get_cached_missing_albums_summary()] == [1]
+    assert [a["album_id"] for a in models.get_cached_album_index()] == [1]
+    assert models.get_cached_album(2) is None
+    assert models.get_queue() == []
+    assert models.is_album_excluded(2)
+    assert [a["title"] for a in models.get_excluded_albums()] == ["Skip"]
+
+
+def test_include_album_brings_it_back():
+    _cache_two_albums()
+    models.exclude_album(2)
+    assert models.include_album(2) is True
+    assert models.include_album(2) is False
+    assert {a["id"] for a in models.get_cached_missing_albums_summary()} == {1, 2}
+
+
+def test_count_track_attempts_since():
+    import time
+
+    for n, success in enumerate((True, True, False)):
+        models.add_track_download(
+            album_id=1, album_title="A", artist_name="B",
+            track_title=f"T{n}", track_number=n + 1, success=success,
+            error_message="", youtube_url="", youtube_title="",
+            match_score=0, duration_seconds=0, album_path="",
+            lidarr_album_path="", cover_url="",
+        )
+    assert models.count_track_attempts_since(time.time() - 60) == (2, 1)
+    assert models.count_track_attempts_since(time.time() + 60) == (0, 0)

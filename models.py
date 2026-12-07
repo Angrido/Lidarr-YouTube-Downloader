@@ -13,6 +13,7 @@ from datetime import datetime, timedelta
 from enum import Enum
 
 import db
+from utils import video_id_from_url
 
 logger = logging.getLogger(__name__)
 
@@ -37,16 +38,21 @@ MAX_PER_PAGE = 500
 HOST_FAILURE_PREFIX = "Audio postprocessing failed"
 # Also a host problem, not the track's: not counted toward its backoff.
 DISK_FULL_PREFIX = "Download disk is full"
+# Also not the track's fault: YouTube refused this IP and the VPN is about to
+# change it (see processing._download_tracks and vpn.rotates_on_block).
+BLOCKED_PREFIX = "YouTube blocked this IP"
 
 
-def _paginate(query_with_limit, count_query, params, page, per_page):
+def _paginate(query_with_limit, count_query, params, page, per_page, total=None):
     """Run a paginated query and return a standard response dict.
 
     query_with_limit must include 'LIMIT ? OFFSET ?' placeholders at the end.
+    Pass ``total`` when the caller already counted the rows, to skip the count.
     """
     per_page = max(1, min(int(per_page), MAX_PER_PAGE))
     conn = db.get_db()
-    total = conn.execute(count_query, params).fetchone()[0]
+    if total is None:
+        total = conn.execute(count_query, params).fetchone()[0]
     pages = max(1, math.ceil(total / per_page))
     page = max(1, min(page, pages))
     offset = (page - 1) * per_page
@@ -110,8 +116,15 @@ def add_track_download(
     acoustid_fingerprint_id="", acoustid_score=0.0,
     acoustid_recording_id="", acoustid_recording_title="",
     track_artist="", source_format="",
+    recording_id="", file_path="", file_size=0, reused_from=0,
 ):
-    """Record a single track download attempt."""
+    """Record a single track download attempt.
+
+    ``recording_id`` is the MusicBrainz recording the track stands for,
+    ``file_path`` / ``file_size`` the file written and ``reused_from`` the
+    id of the row it was copied from (0 = downloaded). The video id is
+    taken from ``youtube_url``.
+    """
     conn = db.get_db()
     cursor = conn.execute(
         """INSERT INTO track_downloads
@@ -121,9 +134,10 @@ def add_track_download(
             album_path, lidarr_album_path, cover_url,
             acoustid_fingerprint_id, acoustid_score,
             acoustid_recording_id, acoustid_recording_title,
-            track_artist, source_format, timestamp)
+            track_artist, source_format, timestamp,
+            recording_id, video_id, file_path, file_size, reused_from)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-                   ?, ?, ?, ?, ?, ?, ?)""",
+                   ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
         (
             album_id, album_title, artist_name, track_title,
             track_number, int(success), error_message, youtube_url,
@@ -132,10 +146,75 @@ def add_track_download(
             acoustid_fingerprint_id, acoustid_score,
             acoustid_recording_id, acoustid_recording_title,
             track_artist, source_format, time.time(),
+            (recording_id or "").strip().lower(), video_id_from_url(youtube_url),
+            file_path or "", int(file_size or 0), int(reused_from or 0),
         ),
     )
     conn.commit()
     return cursor.lastrowid
+
+
+def get_verified_sources(recording_id, limit=8):
+    """Stored successes of ``recording_id`` whose fingerprint matched it.
+
+    Only rows whose AcoustID result is that very recording qualify (the
+    audio was identified, not just accepted), newest first. Rows from a
+    playlist import (negative ``album_id``) and from earlier reuse are fine:
+    a copy of a verified file is as verified as the file.
+    """
+    if not recording_id:
+        return []
+    conn = db.get_db()
+    rows = conn.execute(
+        """
+        SELECT id, album_id, album_title, artist_name, track_title,
+               track_number, album_path, lidarr_album_path, file_path,
+               duration_seconds, youtube_url, youtube_title, video_id,
+               match_score, source_format, acoustid_fingerprint_id,
+               acoustid_score, acoustid_recording_id,
+               acoustid_recording_title, timestamp
+        FROM track_downloads
+        WHERE success = 1
+          AND recording_id = ? AND recording_id != ''
+          AND acoustid_recording_id = ?
+        ORDER BY timestamp DESC
+        LIMIT ?
+        """,
+        (recording_id, recording_id, limit),
+    ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def get_recent_library_copy_album_ids(since_timestamp):
+    """Album ids this app copied into the library since a time.
+
+    A copy to the library is what ends a normal run; Lidarr can lag behind
+    it for hours (``RefreshArtist`` queued behind a rescan), so for that
+    long the album looks missing to Lidarr although it is not.
+    """
+    conn = db.get_db()
+    rows = conn.execute(
+        # Recent window: pinned to the timestamp index, as get_history_count_today.
+        "SELECT DISTINCT album_id FROM track_downloads"
+        " INDEXED BY idx_track_dl_timestamp"
+        " WHERE success = 1 AND album_id > 0 AND timestamp >= ?"
+        " AND COALESCE(lidarr_album_path, '') != ''",
+        (since_timestamp,),
+    ).fetchall()
+    return {row[0] for row in rows}
+
+
+def get_library_folders(album_id, limit=3):
+    """Library folders this app copied ``album_id`` to, newest first."""
+    conn = db.get_db()
+    rows = conn.execute(
+        "SELECT lidarr_album_path FROM track_downloads"
+        " WHERE album_id = ? AND success = 1"
+        " AND COALESCE(lidarr_album_path, '') != ''"
+        " GROUP BY lidarr_album_path ORDER BY MAX(timestamp) DESC LIMIT ?",
+        (album_id, limit),
+    ).fetchall()
+    return [row[0] for row in rows]
 
 
 def set_lidarr_album_path(album_id, since_ts, path):
@@ -242,10 +321,8 @@ def get_album_history(page=1, per_page=50, outcome=None, q=None):
         + f"SELECT * FROM latest WHERE {where}"
         " ORDER BY latest_timestamp DESC, album_id DESC LIMIT ? OFFSET ?"
     )
-    count_query = (
-        _ALBUM_HISTORY_CTE + f"SELECT COUNT(*) FROM latest WHERE {where}"
-    )
-    result = _paginate(query, count_query, params, page, per_page)
+    # One aggregation gives the chip counts and, for the filtered list, its
+    # total (the same predicate as ``where``), instead of a third full scan.
     sums = ", ".join(
         f"COALESCE(SUM({_OUTCOME_SQL[o]}), 0)" for o in HISTORY_OUTCOMES
     )
@@ -254,7 +331,10 @@ def get_album_history(page=1, per_page=50, outcome=None, q=None):
         + f"SELECT COUNT(*), {sums} FROM latest WHERE {q_where}",
         params,
     ).fetchone()
-    result["counts"] = dict(zip(("all",) + HISTORY_OUTCOMES, row))
+    counts = dict(zip(("all",) + HISTORY_OUTCOMES, row))
+    total = counts[outcome] if outcome in _OUTCOME_SQL else counts["all"]
+    result = _paginate(query, None, params, page, per_page, total=total)
+    result["counts"] = counts
     return result
 
 
@@ -280,6 +360,7 @@ def get_track_failure_counts(album_id):
           AND f.success = 0
           AND COALESCE(f.error_message, '') NOT LIKE ?
           AND COALESCE(f.error_message, '') NOT LIKE ?
+          AND COALESCE(f.error_message, '') NOT LIKE ?
           AND f.timestamp > COALESCE((
                 SELECT MAX(s.timestamp) FROM track_downloads AS s
                 WHERE s.album_id = f.album_id
@@ -288,7 +369,8 @@ def get_track_failure_counts(album_id):
               ), 0)
         GROUP BY f.track_title
         """,
-        (album_id, HOST_FAILURE_PREFIX + "%", DISK_FULL_PREFIX + "%"),
+        (album_id, HOST_FAILURE_PREFIX + "%", DISK_FULL_PREFIX + "%",
+         BLOCKED_PREFIX + "%"),
     ).fetchall()
     return {
         row["track_title"]: {
@@ -302,8 +384,8 @@ def get_track_failure_counts(album_id):
 def get_stuck_tracks(min_failures=3, limit=50):
     """Tracks with the most consecutive failures across all Lidarr albums.
 
-    Same counting rules as ``get_track_failure_counts`` (host and disk-full
-    failures ignored, only failures after the track's last success),
+    Same counting rules as ``get_track_failure_counts`` (host, disk-full and
+    blocked-IP failures ignored, only failures after the track's last success),
     grouped by ``(album_id, track_title)``. Playlist imports
     (``album_id <= 0``) are left out: they are never retried automatically.
     """
@@ -321,6 +403,7 @@ def get_stuck_tracks(min_failures=3, limit=50):
           AND f.success = 0
           AND COALESCE(f.error_message, '') NOT LIKE ?
           AND COALESCE(f.error_message, '') NOT LIKE ?
+          AND COALESCE(f.error_message, '') NOT LIKE ?
           AND f.timestamp > COALESCE((
                 SELECT MAX(s.timestamp) FROM track_downloads AS s
                 WHERE s.album_id = f.album_id
@@ -333,7 +416,7 @@ def get_stuck_tracks(min_failures=3, limit=50):
         LIMIT ?
         """,
         (HOST_FAILURE_PREFIX + "%", DISK_FULL_PREFIX + "%",
-         min_failures, limit),
+         BLOCKED_PREFIX + "%", min_failures, limit),
     ).fetchall()
     return [
         {
@@ -410,13 +493,28 @@ def get_failed_tracks_for_retry(album_id):
     }
 
 
+def count_track_attempts_since(since):
+    row = db.get_db().execute(
+        "SELECT COALESCE(SUM(success = 1), 0), COALESCE(SUM(success = 0), 0)"
+        " FROM track_downloads INDEXED BY idx_track_dl_timestamp"
+        " WHERE timestamp >= ?",
+        (since,),
+    ).fetchone()
+    return row[0], row[1]
+
+
 def get_history_count_today():
     """Count distinct albums with successful tracks since midnight."""
     now = datetime.now()
     today_start = datetime(now.year, now.month, now.day).timestamp()
     conn = db.get_db()
+    # Pinned to the timestamp index: without table statistics SQLite prefers
+    # the (album_id, success) index and scans all of it, which took 1 s on a
+    # laptop and 5 s on a busy NAS for a number that is almost always tiny.
+    # /api/stats, which the pages poll, runs this every time.
     row = conn.execute(
         "SELECT COUNT(DISTINCT album_id) FROM track_downloads"
+        " INDEXED BY idx_track_dl_timestamp"
         " WHERE success = 1 AND timestamp >= ?",
         (today_start,),
     ).fetchone()
@@ -428,6 +526,7 @@ def get_history_album_ids_since(since_timestamp):
     conn = db.get_db()
     rows = conn.execute(
         "SELECT DISTINCT album_id FROM track_downloads"
+        " INDEXED BY idx_track_dl_timestamp"
         " WHERE success = 1 AND timestamp >= ?",
         (since_timestamp,),
     ).fetchall()
@@ -838,6 +937,30 @@ def get_track_download_youtube_urls():
 # --- Queue ---
 
 
+def enqueue_albums(album_ids):
+    """Append many albums to the queue in one transaction. Returns how many were new.
+
+    Same as ``enqueue_album`` per id (duplicates skipped, no force upgrade),
+    but one position read and one commit: a first sync can queue thousands.
+    """
+    conn = db.get_db()
+    position = conn.execute(
+        "SELECT COALESCE(MAX(position), 0) + 1 FROM download_queue"
+    ).fetchone()[0]
+    added = 0
+    for album_id in album_ids:
+        cursor = conn.execute(
+            "INSERT OR IGNORE INTO download_queue"
+            " (album_id, position, status, force) VALUES (?, ?, ?, 0)",
+            (album_id, position, QUEUE_STATUS_QUEUED),
+        )
+        if cursor.rowcount > 0:
+            added += 1
+            position += 1
+    conn.commit()
+    return added
+
+
 def enqueue_album(album_id, force=False, front=False):
     """Add an album to the download queue. Returns False if duplicate.
 
@@ -894,6 +1017,25 @@ def get_queue():
     return [dict(row) for row in rows]
 
 
+def get_queued_entries():
+    rows = db.get_db().execute(
+        "SELECT album_id, force FROM download_queue WHERE status = ?"
+        " ORDER BY position",
+        (QUEUE_STATUS_QUEUED,),
+    ).fetchall()
+    return [(row["album_id"], bool(row["force"])) for row in rows]
+
+
+def queue_fingerprint():
+    """Cheap summary of download_queue: changes whenever the queue's rows change."""
+    row = db.get_db().execute(
+        "SELECT COUNT(*), COALESCE(SUM(position), 0), COALESCE(MAX(id), 0),"
+        " COALESCE(SUM(status = 'active'), 0), COALESCE(SUM(force), 0)"
+        " FROM download_queue"
+    ).fetchone()
+    return tuple(row)
+
+
 def get_queue_details():
     """Queued albums in order, with display fields from missing_albums_cache.
 
@@ -928,6 +1070,54 @@ def get_queue_length():
         "SELECT COUNT(*) FROM download_queue WHERE status = ?",
         (QUEUE_STATUS_QUEUED,),
     ).fetchone()[0]
+
+
+def get_queue_track_totals():
+    """Albums waiting in the queue and the tracks they still need.
+
+    One aggregate over ``download_queue`` joined to ``missing_albums_cache``
+    (``missing_track_count`` is what Lidarr has no file for). ``known`` is
+    the number of albums whose count is in the cache; the others are left
+    for the caller to estimate. The foreground album (status 'downloading')
+    is not counted.
+    """
+    conn = db.get_db()
+    row = conn.execute(
+        "SELECT COUNT(*),"
+        " COALESCE(SUM(CASE WHEN m.missing_track_count > 0 THEN 1 ELSE 0 END), 0),"
+        " COALESCE(SUM(CASE WHEN m.missing_track_count > 0"
+        " THEN m.missing_track_count ELSE 0 END), 0)"
+        " FROM download_queue q"
+        " LEFT JOIN missing_albums_cache m ON m.album_id = q.album_id"
+        " WHERE q.status = ?",
+        (QUEUE_STATUS_QUEUED,),
+    ).fetchone()
+    return {"albums": row[0], "known": row[1], "tracks": row[2]}
+
+
+def get_attempt_buckets(now, hours):
+    """Track attempts of the last ``hours`` hours, one bucket per hour.
+
+    Bucket 0 is the hour ending at ``now``, bucket 1 the one before it.
+    Returns ``({bucket: (attempts, successes)}, first_timestamp)``;
+    ``first_timestamp`` (0 on an empty table) bounds how much history
+    exists. Files copied from another album (``source_format`` 'reused')
+    are not downloads and are left out. Served by the timestamp index.
+    """
+    conn = db.get_db()
+    rows = conn.execute(
+        "SELECT CAST((? - timestamp) / 3600 AS INTEGER) AS b,"
+        " COUNT(*), COALESCE(SUM(success), 0)"
+        " FROM track_downloads"
+        " WHERE timestamp >= ? AND timestamp <= ?"
+        " AND COALESCE(source_format, '') != 'reused'"
+        " GROUP BY b",
+        (now, now - hours * 3600, now),
+    ).fetchall()
+    first = conn.execute(
+        "SELECT MIN(timestamp) FROM track_downloads"
+    ).fetchone()[0]
+    return {r[0]: (r[1], r[2]) for r in rows}, first or 0
 
 
 def pop_next_from_queue():
@@ -1004,15 +1194,19 @@ def reorder_queue(new_order):
 
 
 def _reorder_queue(conn):
-    """Renumber queue positions sequentially starting at 1."""
-    rows = conn.execute(
-        "SELECT id FROM download_queue ORDER BY position"
-    ).fetchall()
-    for i, row in enumerate(rows, 1):
-        conn.execute(
-            "UPDATE download_queue SET position = ? WHERE id = ?",
-            (i, row[0]),
-        )
+    """Renumber queue positions sequentially starting at 1.
+
+    One statement, touching only rows whose position actually changes.
+    """
+    conn.execute(
+        "WITH ranked AS ("
+        " SELECT id, ROW_NUMBER() OVER (ORDER BY position, id) AS rn"
+        " FROM download_queue)"
+        " UPDATE download_queue SET position = ranked.rn"
+        " FROM ranked"
+        " WHERE ranked.id = download_queue.id"
+        " AND ranked.rn != download_queue.position"
+    )
     conn.commit()
 
 
@@ -1202,6 +1396,7 @@ def get_cached_missing_albums_summary():
         "SELECT album_id, foreign_album_id, title, artist_id, artist_name,"
         " release_date, track_count, missing_track_count, cover_url"
         " FROM missing_albums_cache"
+        " WHERE album_id NOT IN (SELECT album_id FROM excluded_albums)"
         " ORDER BY release_date DESC, album_id DESC"
     ).fetchall()
     return [
@@ -1223,6 +1418,40 @@ def get_cached_missing_albums_summary():
         }
         for row in rows
     ]
+
+
+def exclude_album(album_id, title="", artist_name=""):
+    conn = db.get_db()
+    conn.execute(
+        "INSERT OR REPLACE INTO excluded_albums"
+        " (album_id, title, artist_name, excluded_at) VALUES (?, ?, ?, ?)",
+        (int(album_id), title or "", artist_name or "", time.time()),
+    )
+    conn.commit()
+    dequeue_album(int(album_id))
+
+
+def include_album(album_id):
+    conn = db.get_db()
+    removed = conn.execute(
+        "DELETE FROM excluded_albums WHERE album_id = ?", (int(album_id),),
+    ).rowcount
+    conn.commit()
+    return bool(removed)
+
+
+def get_excluded_albums():
+    rows = db.get_db().execute(
+        "SELECT album_id, title, artist_name, excluded_at"
+        " FROM excluded_albums ORDER BY excluded_at DESC"
+    ).fetchall()
+    return [dict(row) for row in rows]
+
+
+def is_album_excluded(album_id):
+    return db.get_db().execute(
+        "SELECT 1 FROM excluded_albums WHERE album_id = ?", (int(album_id),),
+    ).fetchone() is not None
 
 
 def count_cached_missing_albums():
@@ -1319,6 +1548,10 @@ def get_recent_client_album_ids_since(since_timestamp):
     return {row[0] for row in rows}
 
 
+_album_index_key = None
+_album_index_rows = []
+
+
 def get_cached_album_index():
     """Return a lightweight index of cached albums for search matching.
 
@@ -1327,12 +1560,28 @@ def get_cached_album_index():
     without deserializing every cached ``raw_json`` blob.
     """
     conn = db.get_db()
+    # Indexers search constantly; rebuild only when a sync run or the row
+    # count changed (a sync that finishes always bumps current_run_id).
+    key = tuple(
+        conn.execute(
+            "SELECT (SELECT COALESCE(current_run_id, 0) FROM sync_state"
+            " WHERE id = 1), (SELECT COUNT(*) FROM missing_albums_cache),"
+            " (SELECT COUNT(*) || ':' || COALESCE(MAX(excluded_at), 0)"
+            " FROM excluded_albums)"
+        ).fetchone()
+    )
+    global _album_index_key, _album_index_rows
+    if key == _album_index_key:
+        return list(_album_index_rows)
     rows = conn.execute(
         "SELECT album_id, title, artist_name, release_date,"
         " track_count, cover_url"
         " FROM missing_albums_cache"
+        " WHERE album_id NOT IN (SELECT album_id FROM excluded_albums)"
     ).fetchall()
-    return [dict(row) for row in rows]
+    _album_index_rows = [dict(row) for row in rows]
+    _album_index_key = key
+    return list(_album_index_rows)
 
 
 def get_cached_album(album_id):
@@ -1345,7 +1594,8 @@ def get_cached_album(album_id):
     row = conn.execute(
         "SELECT album_id, title, artist_name, release_date,"
         " track_count, cover_url"
-        " FROM missing_albums_cache WHERE album_id = ?",
+        " FROM missing_albums_cache WHERE album_id = ?"
+        " AND album_id NOT IN (SELECT album_id FROM excluded_albums)",
         (int(album_id),),
     ).fetchone()
     return dict(row) if row else None

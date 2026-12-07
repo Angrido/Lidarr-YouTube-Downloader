@@ -287,6 +287,61 @@ class TestStatsRoute:
         assert data["in_queue"] == 2
 
 
+class TestExcludedAlbumsRoutes:
+    @staticmethod
+    def _cache(models):
+        models.upsert_missing_album(
+            {"id": 5, "title": "Album", "artist": {"artistName": "Artist"}},
+            run_id=1,
+        )
+
+    def test_exclude_then_include(self, client):
+        import models
+
+        self._cache(models)
+        resp = client.post("/api/albums/5/exclude")
+        assert resp.status_code == 200
+        assert client.get("/api/missing-albums").get_json() == []
+        listed = client.get("/api/albums/excluded").get_json()
+        assert [(a["album_id"], a["title"], a["artist_name"]) for a in listed] == [
+            (5, "Album", "Artist"),
+        ]
+        assert client.post("/api/albums/5/include").status_code == 200
+        assert [a["id"] for a in client.get("/api/missing-albums").get_json()] == [5]
+
+    def test_exclude_twice_conflicts(self, client):
+        import models
+
+        self._cache(models)
+        client.post("/api/albums/5/exclude")
+        assert client.post("/api/albums/5/exclude").status_code == 409
+
+    def test_exclude_unknown_album_is_404(self, client):
+        assert client.post("/api/albums/404/exclude").status_code == 404
+
+    def test_exclude_the_downloading_album_conflicts(self, client):
+        import models
+        import processing
+
+        self._cache(models)
+        processing.download_process["album_id"] = 5
+        try:
+            assert client.post("/api/albums/5/exclude").status_code == 409
+        finally:
+            processing.download_process["album_id"] = None
+
+    def test_include_an_album_not_excluded_is_404(self, client):
+        assert client.post("/api/albums/5/include").status_code == 404
+
+
+class TestDebugThreadsRoute:
+    def test_lists_thread_stacks(self, client):
+        resp = client.get("/api/debug/threads")
+        assert resp.status_code == 200
+        assert resp.mimetype == "text/plain"
+        assert "Thread MainThread" in resp.get_data(as_text=True)
+
+
 class TestQueueRoutes:
     def test_get_empty_queue(self, client):
         with patch("app.lidarr_request", return_value={"error": "not found"}):
@@ -471,7 +526,35 @@ class TestDownloadRoute:
         with patch("app.stop_download") as mock_stop:
             resp = client.post("/api/download/stop")
             assert resp.status_code == 200
-            mock_stop.assert_called_once()
+            mock_stop.assert_called_once_with(clear_queue=True)
+
+    def test_download_stop_can_keep_the_queue(self, client):
+        from utils import rate_limit_store
+
+        rate_limit_store.clear()
+        import models
+
+        models.enqueue_album(7)
+        resp = client.post("/api/download/stop", json={"clear_queue": False})
+        assert resp.status_code == 200
+        assert models.get_queue_length() == 1
+
+    def test_download_stop_clears_the_queue_by_default(self, client):
+        from utils import rate_limit_store
+
+        rate_limit_store.clear()
+        import models
+
+        models.enqueue_album(7)
+        client.post("/api/download/stop")
+        assert models.get_queue_length() == 0
+
+    def test_download_stop_rejects_a_non_boolean(self, client):
+        from utils import rate_limit_store
+
+        rate_limit_store.clear()
+        resp = client.post("/api/download/stop", json={"clear_queue": "no"})
+        assert resp.status_code == 400
 
     def test_download_status(self, client):
         with patch("app.get_download_status", return_value={"active": False}):
@@ -498,6 +581,24 @@ class TestConfigRoutes:
         assert resp.get_json()["success"] is True
         resp2 = client.get("/api/config")
         assert resp2.get_json()["scheduler_interval"] == 120
+
+    def test_toggling_partial_albums_starts_a_sync(self, client, monkeypatch):
+        import lidarr_sync
+        from utils import rate_limit_store
+        rate_limit_store.clear()
+        calls = []
+        monkeypatch.setattr(lidarr_sync, "trigger_sync", lambda: calls.append(1))
+        client.post("/api/config", json={"sync_partial_albums": True})
+        client.post("/api/config", json={"sync_partial_albums": True})
+        assert len(calls) == 1
+        assert client.get("/api/config").get_json()["sync_partial_albums"] is True
+        rate_limit_store.clear()
+
+    def test_partial_albums_rejects_non_bool(self, client):
+        from utils import rate_limit_store
+        rate_limit_store.clear()
+        resp = client.post("/api/config", json={"sync_partial_albums": "maybe"})
+        assert resp.status_code == 400
 
     def test_set_config_rejects_unknown_keys(self, client):
         resp = client.post(
@@ -569,6 +670,15 @@ class TestTemplateRoutes:
     def test_settings(self, client):
         resp = client.get("/settings")
         assert resp.status_code == 200
+
+    def test_settings_offers_the_dedupe_options(self, client):
+        html = client.get("/settings").get_data(as_text=True)
+        for control in ("dedupeMode", "dedupeSameAlbum", "dedupeCrossAlbumBtn"):
+            assert f'id="{control}"' in html
+        for key in ("dedupe_mode", "dedupe_same_album", "dedupe_cross_album"):
+            assert f"{key}:" in html  # collected by collectPayload()
+        for value in ("log", "reuse", "off", "skip", "copy"):
+            assert f'<option value="{value}"' in html
 
     def test_logs_page(self, client):
         resp = client.get("/logs")
@@ -806,6 +916,24 @@ class TestQueueTracksRoute:
             assert data[0]["title"] == "iTunes Track"
         finally:
             album_cache.pop(123, None)
+
+    @patch("manual_download.lidarr_request")
+    def test_album_cache_drops_expired_entries_when_full(self, mock_lidarr):
+        import time as time_mod
+        import manual_download as md
+        mock_lidarr.return_value = {"title": "New"}
+        saved = dict(md.album_cache)
+        md.album_cache.clear()
+        try:
+            old = time_mod.time() - md.ALBUM_CACHE_TTL - 1
+            for i in range(md.ALBUM_CACHE_MAX):
+                md.album_cache[-1000 - i] = ({}, old)
+            md.album_cache[-1] = ({"title": "Fresh"}, time_mod.time())
+            assert md._get_album_cached(-2) == {"title": "New"}
+            assert set(md.album_cache) == {-1, -2}
+        finally:
+            md.album_cache.clear()
+            md.album_cache.update(saved)
 
     @patch("manual_download.lidarr_request")
     @patch("app.lidarr_request")
@@ -3524,13 +3652,21 @@ class TestExploreRoutes:
         assert 'href="/add"' not in html
         tabbar = html.split('class="app-tabbar"', 1)[1].split("</nav>", 1)[0]
         assert 'href="/explore"' in tabbar
-        assert 'href="/youtube"' not in tabbar
+        assert 'href="/import"' not in tabbar
         assert tabbar.count('class="app-tab"') == 6
 
-    def test_youtube_page_highlights_explore_tab(self, client):
-        html = client.get("/youtube").get_data(as_text=True)
+    def test_import_page_highlights_explore_tab(self, client):
+        html = client.get("/import").get_data(as_text=True)
+        assert "<title>Import" in html
+        assert 'href="/import" data-nav="import" aria-current="page"' in html
         tabbar = html.split('class="app-tabbar"', 1)[1].split("</nav>", 1)[0]
         assert 'href="/explore" aria-current="page"' in tabbar
+
+    def test_old_youtube_page_redirects_to_import(self, client):
+        resp = client.get("/youtube?url=https%3A%2F%2Fyoutu.be%2Fabc")
+        assert resp.status_code == 301
+        assert resp.headers["Location"].endswith("/import?url=https%3A%2F%2Fyoutu.be%2Fabc")
+        assert client.get("/youtube").headers["Location"].endswith("/import")
 
     def test_home_ok(self, client, monkeypatch):
         import explore
@@ -3977,6 +4113,45 @@ class TestExploreArtistImport:
         assert rows and rows[0]["source_format"] == "251 · webm · 160 kbps"
 
 
+class TestPlaylistImportWithoutAlbumTitle:
+    def test_folder_has_no_untitled_subfolder(self, client, monkeypatch, tmp_path):
+        import youtube_import
+        launched = []
+        monkeypatch.setattr(youtube_import, "check_rate_limit", lambda *a, **k: True)
+        monkeypatch.setattr(youtube_import, "_playlist_write_base", lambda cfg: str(tmp_path))
+        monkeypatch.setattr(
+            youtube_import, "_launch_playlist_import",
+            lambda artist, album, entries, target, *a: launched.append(target) or ("", 200),
+        )
+        client.post("/api/youtube/playlist/download", json={
+            "artist_name": "Motivation No Excuses", "album_title": "",
+            "entries": [{"url": "https://www.youtube.com/watch?v=aaaaaaaaaaa", "title": "One"}],
+        })
+        assert launched == [str(tmp_path / "Motivation No Excuses")]
+
+    def test_now_downloading_shows_the_playlist_name(self, monkeypatch, tmp_path):
+        import youtube_import
+        from processing import download_process
+        seen = []
+
+        def fake_dl(candidate, output_path, **kw):
+            seen.append((download_process["album_title"], download_process["artist_name"]))
+            with open(output_path + ".mp3", "wb") as f:
+                f.write(b"AUDIO")
+            return {"success": True, "youtube_title": candidate["title"]}
+
+        monkeypatch.setattr("utils.DOWNLOAD_DIR", str(tmp_path))
+        monkeypatch.setattr(youtube_import, "download_youtube_candidate", fake_dl)
+        monkeypatch.setattr(youtube_import, "tag_audio_file", lambda *a, **k: None)
+        monkeypatch.setattr(youtube_import, "send_notifications", lambda *a, **k: None)
+        monkeypatch.setattr(youtube_import, "_ensure_import_artist_image", lambda *a: None)
+        youtube_import._execute_playlist_download(
+            "Motivation No Excuses", "", [{"url": "https://www.youtube.com/watch?v=aaaaaaaaaaa", "title": "One"}],
+            str(tmp_path / "Motivation No Excuses"), {"audio_format": "mp3"},
+        )
+        assert seen == [("Motivation No Excuses", "Motivation No Excuses")]
+
+
 class TestImportArtistImage:
     def test_only_for_artist_folders(self, monkeypatch, tmp_path):
         import youtube_import
@@ -4210,8 +4385,8 @@ class TestStartupYtdlpUpdate:
         monkeypatch.setattr(app_module, "get_ytdlp_version", lambda: "2025.01.01")
         monkeypatch.setattr(app_module, "_get_ytdlp_pypi_version", lambda: "2025.02.02")
         monkeypatch.setattr(
-            app_module, "_pip_update_ytdlp",
-            lambda: ("2025.01.01", "2025.02.02", pip_error),
+            app_module, "_update_ytdlp",
+            lambda latest=None: ("2025.01.01", "2025.02.02", pip_error),
         )
         monkeypatch.setattr(app_module, "any_download_active", fake_active)
         monkeypatch.setattr(app_module, "_exec_restart", lambda: calls.append("restart"))
@@ -4228,11 +4403,39 @@ class TestStartupYtdlpUpdate:
         assert ("active", True) in calls
         assert app_module.restart_pending.is_set()
 
+    def test_failed_restart_releases_the_queue(self, monkeypatch):
+        app_module, calls = self._patch(monkeypatch)
+
+        def broken_exec():
+            raise OSError("exec format error")
+
+        monkeypatch.setattr(app_module, "_exec_restart", broken_exec)
+        app_module._startup_ytdlp_update()
+        assert not app_module.restart_pending.is_set()
+
     def test_failed_update_does_not_restart(self, monkeypatch):
         app_module, calls = self._patch(monkeypatch, pip_error="pip exploded")
         app_module._startup_ytdlp_update()
         assert "restart" not in calls
         assert not app_module.restart_pending.is_set()
+
+    def test_zero_padded_installed_version_is_up_to_date(self, monkeypatch):
+        app_module, calls = self._patch(monkeypatch)
+        monkeypatch.setattr(app_module, "get_ytdlp_version", lambda: "2026.12.06")
+        monkeypatch.setattr(app_module, "_get_ytdlp_pypi_version", lambda: "2026.12.6")
+        monkeypatch.setattr(
+            app_module, "_update_ytdlp",
+            lambda latest=None: calls.append("update") or ("2026.12.06", latest, None),
+        )
+        app_module._startup_ytdlp_update()
+        assert "update" not in calls
+        assert "restart" not in calls
+
+    def test_older_pypi_version_does_not_update(self, monkeypatch):
+        app_module, calls = self._patch(monkeypatch)
+        monkeypatch.setattr(app_module, "_get_ytdlp_pypi_version", lambda: "2024.12.31")
+        app_module._startup_ytdlp_update()
+        assert "restart" not in calls
 
 
 class TestSchedulerRunRoutes:
@@ -4311,3 +4514,63 @@ class TestHostAllowList:
             headers={"Origin": base, "X-Forwarded-Host": "attacker.example:5005"},
         )
         assert resp.status_code == 400
+
+
+class TestThumbnailProxy:
+    class _Resp:
+        def __init__(self, status=200, content_type="image/jpeg", location=None):
+            self.status_code = status
+            self.headers = {"Content-Type": content_type}
+            if location:
+                self.headers["Location"] = location
+            self.is_redirect = location is not None
+            self.content = b"img"
+
+        def close(self):
+            pass
+
+    def _patch(self, monkeypatch, responses):
+        import requests
+
+        fetched = []
+
+        def fake_get(url, **kwargs):
+            fetched.append(url)
+            return responses.pop(0)
+
+        monkeypatch.setattr(requests, "get", fake_get)
+        return fetched
+
+    def test_serves_an_image(self, client, monkeypatch):
+        self._patch(monkeypatch, [self._Resp()])
+        resp = client.get("/api/thumbnail?url=https://i.ytimg.com/vi/x/hq.jpg")
+        assert resp.status_code == 200
+        assert resp.headers["Content-Type"] == "image/jpeg"
+        assert resp.headers["X-Content-Type-Options"] == "nosniff"
+
+    def test_refuses_html_from_an_allowed_host(self, client, monkeypatch):
+        self._patch(monkeypatch, [self._Resp(content_type="text/html")])
+        resp = client.get(
+            "/api/thumbnail?url=https://script.googleusercontent.com/macros/x",
+        )
+        assert resp.status_code == 502
+        assert b"<" not in resp.data
+
+    def test_follows_redirects_only_to_allowed_hosts(self, client, monkeypatch):
+        fetched = self._patch(monkeypatch, [
+            self._Resp(status=302, location="https://yt3.googleusercontent.com/a"),
+            self._Resp(),
+        ])
+        resp = client.get("/api/thumbnail?url=https://yt3.ggpht.com/a")
+        assert resp.status_code == 200
+        assert fetched == [
+            "https://yt3.ggpht.com/a", "https://yt3.googleusercontent.com/a",
+        ]
+
+    def test_redirect_to_another_host_is_not_fetched(self, client, monkeypatch):
+        fetched = self._patch(monkeypatch, [
+            self._Resp(status=302, location="http://192.168.1.1/admin"),
+        ])
+        resp = client.get("/api/thumbnail?url=https://www.youtube.com/redirect")
+        assert resp.status_code == 400
+        assert fetched == ["https://www.youtube.com/redirect"]
