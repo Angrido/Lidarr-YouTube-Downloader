@@ -415,11 +415,18 @@ def active_client_album_count():
 
 
 def stop_download(clear_queue=True):
-    """Signal every active download to stop and clear the queue."""
+    """Signal every active download to stop and clear the queue.
+
+    With ``clear_queue=False`` only the album the dashboard shows stops;
+    concurrent Lidarr grabs keep running.
+    """
     with queue_lock:
-        states = [download_process] + [
-            s for s in _active_states.values() if s is not download_process
-        ]
+        if clear_queue:
+            states = [download_process] + [
+                s for s in _active_states.values() if s is not download_process
+            ]
+        else:
+            states = [_displayed_state_locked()]
         for state in states:
             state["stop"] = True
             for track in state.get("tracks", []):
@@ -639,6 +646,7 @@ def process_album_download(
         state["is_client"] = bool(client_grab)
         _active_states[album_id] = state
         _blocked_albums.discard(album_id)
+        _stall_stopped_albums.discard(album_id)
 
     failed_tracks = []
     album = {}
@@ -3346,6 +3354,7 @@ STALL_RESTART_GRACE_SECONDS = 300
 _ACTIVE_TRACK_STATUSES = ("pending", "searching", "downloading", "verifying")
 
 _stalls = {}
+_stall_stopped_albums = set()
 
 restart_process = None
 
@@ -3396,6 +3405,11 @@ def check_stalled_downloads(now=None):
                 _restart_after_stall(album_id, state)
                 return
             continue
+        if not any(
+            status in _ACTIVE_TRACK_STATUSES for status, _ in fingerprint[1]
+        ):
+            _stalls.pop(album_id, None)
+            continue
         if seen is None or seen["fingerprint"] != fingerprint:
             _stalls[album_id] = {
                 "fingerprint": fingerprint, "since": now, "stopped_at": None,
@@ -3417,6 +3431,7 @@ def _stop_stalled_album(album_id, state, idle_seconds):
     )
     with queue_lock:
         state["stop"] = True
+        _stall_stopped_albums.add(album_id)
         for track in state.get("tracks", []):
             if track.get("status") in _ACTIVE_TRACK_STATUSES:
                 track["skip"] = True
@@ -3434,6 +3449,14 @@ def _stop_stalled_album(album_id, state, idle_seconds):
             "color": 0xE74C3C,
         },
     )
+
+
+def consume_stall_stop(album_id):
+    with queue_lock:
+        if album_id in _stall_stopped_albums:
+            _stall_stopped_albums.discard(album_id)
+            return True
+        return False
 
 
 def _restart_after_stall(album_id, state):
