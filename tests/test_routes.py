@@ -363,6 +363,9 @@ class TestExcludedAlbumsRoutes:
         resp = client.post("/api/download/queue/bulk", json={"album_ids": [5, 6]})
         assert resp.get_json()["added"] == 1
         assert [row["album_id"] for row in models.get_queue()] == [6]
+        from utils import rate_limit_store
+
+        rate_limit_store.clear()
 
     def test_sync_count_leaves_excluded_albums_out(self, client):
         import models
