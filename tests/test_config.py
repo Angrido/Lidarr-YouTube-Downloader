@@ -111,6 +111,18 @@ def test_load_config_coerces_ints_from_file(temp_config):
     assert cfg["duration_tolerance"] == 7
 
 
+def test_load_config_replaces_bad_bounded_ints_from_file(temp_config):
+    with open(temp_config, "w") as f:
+        json.dump({
+            "auto_backup_keep": "7d", "daily_summary_hour": 25,
+            "stall_timeout_minutes": "45",
+        }, f)
+    cfg = config.load_config()
+    assert cfg["auto_backup_keep"] == 0
+    assert cfg["daily_summary_hour"] == 9
+    assert cfg["stall_timeout_minutes"] == 45
+
+
 def test_load_config_ignores_unknown_file_keys(temp_config):
     """Unknown keys in file are not loaded into config."""
     with open(temp_config, "w") as f:
