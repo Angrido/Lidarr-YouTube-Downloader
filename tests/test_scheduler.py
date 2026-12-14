@@ -145,6 +145,37 @@ class TestAutoBackup:
         conn.close()
 
 
+    def test_failed_backup_leaves_no_temp_and_waits_an_hour(
+        self, config_dir, monkeypatch,
+    ):
+        import os
+
+        import db
+
+        monkeypatch.setattr(scheduler, "_last_backup_failure", 0.0)
+        monkeypatch.setattr(
+            scheduler, "load_config", lambda: {"auto_backup_keep": 2},
+        )
+        calls = []
+
+        def full_disk(path):
+            calls.append(path)
+            with open(path, "w") as f:
+                f.write("partial")
+            raise OSError("No space left on device")
+
+        monkeypatch.setattr(db, "write_backup", full_disk)
+        now = 1_800_000_000
+        with pytest.raises(OSError):
+            scheduler.auto_backup(now=now)
+        assert os.listdir(config_dir / "backups") == []
+        assert scheduler.auto_backup(now=now + 10) is None
+        assert len(calls) == 1
+        with pytest.raises(OSError):
+            scheduler.auto_backup(now=now + scheduler.AUTO_BACKUP_RETRY)
+        assert len(calls) == 2
+
+
 class TestDailySummary:
     def test_sent_once_after_the_hour(self, config_dir, monkeypatch):
         from datetime import datetime

@@ -132,6 +132,8 @@ def _scheduled_check():
 
 
 AUTO_BACKUP_INTERVAL = 24 * 3600
+AUTO_BACKUP_RETRY = 3600
+_last_backup_failure = 0.0
 BACKUP_GLOB = "lidarr-yt-backup-*.db"
 
 
@@ -140,10 +142,13 @@ def _config_dir():
 
 
 def auto_backup(now=None):
+    global _last_backup_failure
     keep = int(load_config().get("auto_backup_keep", 0) or 0)
     if keep <= 0:
         return None
     now = time.time() if now is None else now
+    if now - _last_backup_failure < AUTO_BACKUP_RETRY:
+        return None
     folder = os.path.join(_config_dir(), "backups")
     os.makedirs(folder, exist_ok=True)
     existing = sorted(glob.glob(os.path.join(folder, BACKUP_GLOB)))
@@ -151,8 +156,16 @@ def auto_backup(now=None):
         return None
     name = time.strftime("lidarr-yt-backup-%Y%m%d-%H%M%S.db", time.localtime(now))
     path = os.path.join(folder, name)
-    db.write_backup(path + ".tmp")
-    os.replace(path + ".tmp", path)
+    try:
+        db.write_backup(path + ".tmp")
+        os.replace(path + ".tmp", path)
+    except Exception:
+        _last_backup_failure = now
+        try:
+            os.remove(path + ".tmp")
+        except OSError:
+            pass
+        raise
     for old in sorted(glob.glob(os.path.join(folder, BACKUP_GLOB)))[:-keep]:
         os.remove(old)
     logger.info("Database backup written to %s", path)
