@@ -147,6 +147,28 @@ class TestLoginFlow:
         assert resp.get_json()["next"] == "/"
         assert other.get("/api/stats").status_code == 200
 
+    def test_backslash_next_refused(self, client):
+        _enable(client)
+        resp = _fresh(client).post(
+            "/api/auth/login",
+            json={"username": "lucio", "password": "secret-pass", "next": "/\\evil.example"},
+        )
+        assert resp.get_json()["next"] == "/"
+
+    def test_non_ascii_username_can_log_in(self, client):
+        _enable(client, username="lucà")
+        other = _fresh(client)
+        wrong = other.post("/api/auth/login", json={"username": "lucè", "password": "secret-pass"})
+        assert wrong.status_code == 401
+        resp = other.post("/api/auth/login", json={"username": "lucà", "password": "secret-pass"})
+        assert resp.status_code == 200
+        assert other.get("/api/stats").status_code == 200
+
+    def test_non_ascii_api_key_is_refused(self, client):
+        _enable(client)
+        resp = _fresh(client).get("/api/stats?apikey=%C3%A9")
+        assert resp.status_code == 401
+
     def test_next_kept_when_local(self, client):
         _enable(client)
         resp = _fresh(client).post(

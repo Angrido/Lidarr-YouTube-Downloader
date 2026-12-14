@@ -386,7 +386,9 @@ def run_album_job(album_id, force=False, state=None):
         )
         mark_failed(album_id, str(exc))
         return
-    if result.get("stopped"):
+    if result.get("stopped") and processing.consume_stall_stop(album_id):
+        mark_failed(album_id, "No download progress")
+    elif result.get("stopped"):
         # The engine reports a user stop (any stage) on every exit path;
         # drop the job — a 'Failed' slot would be blocklisted by Lidarr.
         _drop_job(album_id)

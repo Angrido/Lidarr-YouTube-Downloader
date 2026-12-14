@@ -566,7 +566,7 @@ def _watch_playlists_once(config):
                 if held or download_process.get("active"):
                     if held and not logged:
                         logger.info(
-                            "Playlist watch: queue paused, restart pending or VPN changing its IP, "
+                            "Playlist watch: queue paused, outside the download hours, restart pending or VPN changing its IP, "
                             "waiting to import %s — %s", artist, album,
                         )
                         logged = True

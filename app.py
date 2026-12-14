@@ -893,11 +893,12 @@ def api_exclude_album(album_id):
         return jsonify({"success": False, "message": "Album not found"}), 404
     with queue_lock:
         downloading = download_process.get("album_id") == album_id
-    if downloading:
+    if downloading or processing.is_album_active(album_id):
         return jsonify(
             {"success": False, "message": "The album is downloading now"}
         ), 409
     models.exclude_album(album_id, album["title"], album["artist_name"])
+    download_client.cancel_queued(album_id)
     return jsonify({"success": True})
 
 
@@ -1257,6 +1258,8 @@ def api_download(album_id):
         current_id = download_process.get("album_id")
     if current_id == album_id:
         return jsonify({"success": False, "message": "Already in queue or downloading"})
+    if models.is_album_excluded(album_id):
+        return jsonify({"success": False, "message": "This album is set to never download"}), 409
     added = models.enqueue_album(album_id, force=True)
     if added:
         return jsonify({"success": True, "queued": True})
@@ -1497,6 +1500,8 @@ def api_add_to_queue():
         ), 400
     with queue_lock:
         current_id = download_process.get("album_id")
+    if models.is_album_excluded(album_id):
+        return jsonify({"success": False, "message": "This album is set to never download"}), 409
     if current_id != album_id:
         models.enqueue_album(album_id, force=True)
     return jsonify({"success": True, "queue_length": models.get_queue_length()})
@@ -1521,7 +1526,10 @@ def api_add_to_queue_bulk():
     with queue_lock:
         current_id = download_process.get("album_id")
     for album_id in album_ids:
-        if _is_album_id(album_id) and album_id != current_id:
+        if (
+            _is_album_id(album_id) and album_id != current_id
+            and not models.is_album_excluded(album_id)
+        ):
             if models.enqueue_album(album_id, force=True):
                 added += 1
     return jsonify(

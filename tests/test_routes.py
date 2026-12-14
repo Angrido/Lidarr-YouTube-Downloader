@@ -330,6 +330,50 @@ class TestExcludedAlbumsRoutes:
         finally:
             processing.download_process["album_id"] = None
 
+    def test_exclude_an_album_running_as_lidarr_grab_conflicts(self, client):
+        import models
+        import processing
+
+        self._cache(models)
+        with processing.queue_lock:
+            processing._active_states[5] = {"is_client": True}
+        try:
+            assert client.post("/api/albums/5/exclude").status_code == 409
+        finally:
+            with processing.queue_lock:
+                processing._active_states.pop(5, None)
+
+    def test_exclude_drops_the_waiting_lidarr_grab(self, client):
+        import download_client
+        import models
+
+        self._cache(models)
+        nzo_id = download_client.register_grab(5, "Artist - Album", "music")
+        assert client.post("/api/albums/5/exclude").status_code == 200
+        assert nzo_id not in download_client._jobs
+        assert models.get_queue() == []
+
+    def test_excluded_album_cannot_be_queued(self, client):
+        import models
+
+        self._cache(models)
+        client.post("/api/albums/5/exclude")
+        assert client.post("/api/download/5").status_code == 409
+        assert client.post("/api/download/queue", json={"album_id": 5}).status_code == 409
+        resp = client.post("/api/download/queue/bulk", json={"album_ids": [5, 6]})
+        assert resp.get_json()["added"] == 1
+        assert [row["album_id"] for row in models.get_queue()] == [6]
+        from utils import rate_limit_store
+
+        rate_limit_store.clear()
+
+    def test_sync_count_leaves_excluded_albums_out(self, client):
+        import models
+
+        self._cache(models)
+        client.post("/api/albums/5/exclude")
+        assert client.get("/api/sync/status").get_json()["cached_count"] == 0
+
     def test_include_an_album_not_excluded_is_404(self, client):
         assert client.post("/api/albums/5/include").status_code == 404
 

@@ -1459,6 +1459,7 @@ def count_cached_missing_albums():
     conn = db.get_db()
     row = conn.execute(
         "SELECT COUNT(*) FROM missing_albums_cache"
+        " WHERE album_id NOT IN (SELECT album_id FROM excluded_albums)"
     ).fetchone()
     return row[0] if row else 0
 

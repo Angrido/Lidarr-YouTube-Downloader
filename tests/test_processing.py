@@ -4183,6 +4183,35 @@ class TestStallWatchdog:
         assert calls["restarts"] == []
         assert processing._stalls == {}
 
+    def test_post_download_stage_is_not_a_stall(self, stalled):
+        processing, state, calls = stalled
+        state["tracks"][0]["status"] = "done"
+        processing.check_stalled_downloads(now=0)
+        processing.check_stalled_downloads(now=10 * self.LIMIT)
+        assert state["stop"] is False
+        assert calls["logs"] == []
+
+    def test_stopped_album_is_remembered_for_the_grab(self, stalled):
+        processing, state, calls = stalled
+        processing.check_stalled_downloads(now=0)
+        processing.check_stalled_downloads(now=self.LIMIT)
+        assert processing.consume_stall_stop(5) is True
+        assert processing.consume_stall_stop(5) is False
+
+    def test_stop_without_clearing_queue_spares_lidarr_grabs(self, stalled):
+        processing, state, calls = stalled
+        grab = processing._make_download_state()
+        grab.update(active=True, is_client=True, tracks=[])
+        processing._active_states[6] = grab
+        foreground = processing.download_process
+        foreground.update(active=True, tracks=[])
+        try:
+            processing.stop_download(clear_queue=False)
+            assert foreground["stop"] is True
+            assert grab["stop"] is False
+        finally:
+            foreground.update(processing._make_download_state())
+
     def test_zero_turns_the_watchdog_off(self, stalled, monkeypatch):
         processing, state, calls = stalled
         monkeypatch.setattr(

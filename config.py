@@ -121,6 +121,10 @@ _COUNTRY_RE = re.compile(r"^[A-Z]{2}$")
 # and/or iTunes before falling back to "album".
 SEARCH_ARTIST_SOURCES = {"album", "mb_itunes", "itunes_mb", "mb", "itunes"}
 
+_BOUNDED_INT_DEFAULTS = {
+    "stall_timeout_minutes": 30, "auto_backup_keep": 0, "daily_summary_hour": 9,
+}
+
 INT_CONFIG_KEYS = frozenset({
     "scheduler_interval", "duration_tolerance", "scheduler_max_albums",
     "concurrent_tracks", "yt_retries", "yt_fragment_retries",
@@ -673,6 +677,15 @@ def load_config():
                         _k, config[_k], env_defaults.get(_k),
                     )
                     config[_k] = env_defaults.get(_k)
+        for _k in _BOUNDED_INT_DEFAULTS:
+            try:
+                config[_k] = coerce_config_value(_k, config[_k])
+            except ValueError:
+                logger.warning(
+                    "Invalid %s=%r in config.json; using %r",
+                    _k, config[_k], _BOUNDED_INT_DEFAULTS[_k],
+                )
+                config[_k] = _BOUNDED_INT_DEFAULTS[_k]
         for _k in BOOL_CONFIG_KEYS:
             try:
                 config[_k] = _parse_bool(config[_k])

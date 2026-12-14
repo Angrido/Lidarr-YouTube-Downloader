@@ -475,6 +475,26 @@ def test_run_album_job_stopped_removes_job(client, monkeypatch):
     assert not download_client.is_client_album(42)
 
 
+def test_run_album_job_stopped_by_the_stall_watchdog_marks_failed(
+    client, monkeypatch,
+):
+    import processing
+
+    download_client.register_grab(42, "X", "music")
+
+    def stalled_run(*a, **kw):
+        processing._stall_stopped_albums.add(42)
+        return {"stopped": True}
+
+    monkeypatch.setattr("processing.process_album_download", stalled_run)
+    download_client.run_album_job(42)
+    jobs = models.get_all_client_jobs()
+    assert [(j["status"], j["error"]) for j in jobs] == [
+        ("failed", "No download progress"),
+    ]
+    assert 42 not in processing._stall_stopped_albums
+
+
 def test_run_album_job_empty_path_marks_failed(client, monkeypatch):
     download_client.register_grab(42, "X", "music")
     monkeypatch.setattr(

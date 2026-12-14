@@ -88,13 +88,13 @@ def auth_settings(cfg=None):
 def _password_ok(username, password, cfg=None):
     env = _env_credentials()
     if env:
-        return hmac.compare_digest(username, env[0]) and hmac.compare_digest(
-            password.encode(), env[1].encode(),
-        )
+        return hmac.compare_digest(
+            username.encode(), env[0].encode(),
+        ) and hmac.compare_digest(password.encode(), env[1].encode())
     cfg = cfg or load_config()
     stored_hash = cfg.get("auth_password_hash") or ""
     if not stored_hash or not hmac.compare_digest(
-        username, cfg.get("auth_username") or "",
+        username.encode(), (cfg.get("auth_username") or "").encode(),
     ):
         return False
     try:
@@ -110,7 +110,9 @@ def _api_key_ok(cfg):
         or ""
     ).strip()
     expected = (cfg.get("auth_api_key") or "").strip()
-    return bool(supplied and expected) and hmac.compare_digest(supplied, expected)
+    return bool(supplied and expected) and hmac.compare_digest(
+        supplied.encode(), expected.encode(),
+    )
 
 
 def _credentials_tag(cfg=None):
@@ -144,7 +146,10 @@ def _wants_html():
 
 
 def _safe_next(target):
-    if not target or not target.startswith("/") or target.startswith("//"):
+    if (
+        not target or not target.startswith("/") or target.startswith("//")
+        or "\\" in target
+    ):
         return "/"
     parsed = urllib.parse.urlparse(target)
     if parsed.scheme or parsed.netloc or target.startswith("/login"):
