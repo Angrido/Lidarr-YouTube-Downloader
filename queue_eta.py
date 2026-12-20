@@ -160,19 +160,19 @@ def compute(now=None):
         },
         "rate": {
             "basis": basis,
-            "per_min": _round(central),
+            "per_min": _round(central, 4),
             "windows": {
                 n: {
                     "attempts": w["attempts"],
                     "successes": w["successes"],
-                    "per_min": _round(w["per_min"]),
+                    "per_min": _round(w["per_min"], 4),
                 }
                 for n, w in windows.items()
             },
             "hourly": {
                 "buckets": len(hourly),
-                "slow": _round(p25),
-                "fast": _round(p75),
+                "slow": _round(p25, 4),
+                "fast": _round(p75, 4),
             },
         },
         "failure_rate": _round(failure, 3),
