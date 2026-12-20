@@ -3252,6 +3252,11 @@ body.has-player .app-main {
         position: absolute;
         inset: -5px 0;
     }
+    .ui-check input {
+        inset: -11px;
+        width: calc(100% + 22px);
+        height: calc(100% + 22px);
+    }
 }
 
 @media (max-width: 720px) {

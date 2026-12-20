@@ -2198,7 +2198,7 @@
 
             if (data.progress && data.progress.percent) {
                 $("trackStatus").textContent = `Track ${data.progress.percent}`;
-                const speed = data.progress.speed || "";
+                const speed = UI.formatSpeed(data.progress.speed);
                 $("downloadSpeed").textContent = speed;
                 $("downloadSpeed").hidden = !speed;
             } else {

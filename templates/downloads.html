@@ -70,7 +70,7 @@
         .q-move { display: inline-flex; gap: 2px; padding: 2px; border-radius: var(--r-sm); background: var(--fill-1); }
         .q-move .ui-btn { min-height: 28px; width: 28px; min-width: 28px; }
         @media (max-width: 720px), (pointer: coarse) {
-            .q-move .ui-btn { min-height: 36px; width: 36px; min-width: 36px; }
+            .q-move .ui-btn { min-height: 44px; width: 44px; min-width: 44px; }
         }
         .t-mnum { display: none; }
         .q-actions { gap: 2px; }
@@ -736,12 +736,6 @@
             return isFinite(n) ? Math.max(0, Math.min(100, n)) : null;
         }
 
-        function cleanSpeed(value) {
-            const s = String(value || '').trim();
-            if (!s || /^n\/?a$/i.test(s) || /unknown/i.test(s)) return '';
-            return s.replace(/([\d.])([KMG]i?B\/s)/, '$1 $2');
-        }
-
         function showCurrentIdle(container) {
             container.setAttribute('data-state', 'idle');
             container.removeAttribute('aria-busy');
@@ -907,7 +901,7 @@
                 var now = Date.now();
                 if (pct !== null && (!r.etaBase || pct < r.etaBase.p)) r.etaBase = { t: now, p: pct };
                 if (pct !== null) parts.push(Math.round(pct) + '%');
-                r.speedText = cleanSpeed(track.progress_speed);
+                r.speedText = UI.formatSpeed(track.progress_speed);
                 if (r.speedText) parts.push(r.speedText);
                 if (pct !== null && r.etaBase) {
                     var elapsed = (now - r.etaBase.t) / 1000;
