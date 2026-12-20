@@ -227,3 +227,17 @@ class TestEnvCredentials:
         assert other.get("/api/stats").status_code == 200
         assert other.post("/api/auth/disable").status_code == 409
         assert other.get("/api/auth/status").get_json()["from_env"] is True
+
+    def test_session_cookie_does_not_carry_a_plain_password_hash(
+        self, client, monkeypatch,
+    ):
+        import hashlib
+
+        monkeypatch.setenv("AUTH_USERNAME", "admin")
+        monkeypatch.setenv("AUTH_PASSWORD", "from-env-pass")
+        other = _fresh(client)
+        other.post("/api/auth/login", json={"username": "admin", "password": "from-env-pass"})
+        with other.session_transaction() as sess:
+            tag = sess["creds"]
+        assert tag != hashlib.sha256(b"from-env-pass").hexdigest()[:16]
+        assert other.get("/api/stats").status_code == 200

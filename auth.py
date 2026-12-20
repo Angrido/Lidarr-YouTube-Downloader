@@ -7,6 +7,7 @@ import urllib.parse
 
 from flask import (
     Blueprint,
+    current_app,
     jsonify,
     redirect,
     render_template,
@@ -118,7 +119,12 @@ def _api_key_ok(cfg):
 def _credentials_tag(cfg=None):
     env = _env_credentials()
     secret = env[1] if env else (cfg or load_config()).get("auth_password_hash") or ""
-    return hashlib.sha256(secret.encode()).hexdigest()[:16]
+    if not current_app.secret_key:
+        current_app.secret_key = _load_secret_key()
+    key = current_app.secret_key
+    if isinstance(key, str):
+        key = key.encode()
+    return hmac.new(key, secret.encode(), hashlib.sha256).hexdigest()[:16]
 
 
 def _start_session(username, cfg=None):
