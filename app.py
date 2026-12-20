@@ -2286,6 +2286,16 @@ if __name__ == "__main__":
     lidarr_sync.trigger_sync()
     flask_host = os.environ.get("FLASK_HOST", "0.0.0.0")
     flask_port = int(os.environ.get("FLASK_PORT", "5000"))
+    login = auth.auth_settings()
+    if not login["enabled"] and not login["required"] and flask_host not in (
+        "127.0.0.1", "localhost", "::1",
+    ):
+        logger.warning(
+            "Login is off (AUTH_REQUIRED=false) while listening on %s: anyone"
+            " who can reach the app can change settings and download the"
+            " database",
+            flask_host,
+        )
     logutil.milestone(
         logger,
         "Ready on http://%s:%d",

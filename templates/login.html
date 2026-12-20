@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
     {% include "_head.html" %}
-    <title>Sign in — Lidarr YouTube Downloader</title>
+    <title>{{ "Create your login" if first_run else "Sign in" }} — Lidarr YouTube Downloader</title>
     <style>
         .login-body {
             display: flex;
@@ -38,6 +38,12 @@
             box-shadow: var(--shadow-2);
         }
 
+        .login-lede {
+            max-width: 36ch;
+            margin-top: var(--sp-2);
+            color: var(--text-2);
+        }
+
         .login-form {
             display: flex;
             flex-direction: column;
@@ -63,7 +69,8 @@
         <header class="login-head">
             <img class="login-mark" src="/static/favicon.svg" alt="" width="56" height="56">
             <p class="t-eyebrow">Lidarr YouTube Downloader</p>
-            <h1 class="t-title2">Sign in</h1>
+            <h1 class="t-title2">{{ "Create your login" if first_run else "Sign in" }}</h1>
+            {% if first_run %}<p class="t-subhead login-lede">Choose the username and password that protect this app. Lidarr&#39;s Newznab / SABnzbd connection keeps working without it.</p>{% endif %}
         </header>
         <div class="ui-card ui-card-lg">
             <form class="login-form" id="loginForm" novalidate>
@@ -73,15 +80,23 @@
                 </div>
                 <div class="ui-field">
                     <label class="ui-label" for="password">Password</label>
-                    <input type="password" class="ui-input ui-input-lg" id="password" name="password" autocomplete="current-password" required>
+                    <input type="password" class="ui-input ui-input-lg" id="password" name="password" autocomplete="{{ 'new-password' if first_run else 'current-password' }}"{% if first_run %} minlength="8" aria-describedby="passwordHint"{% endif %} required>
+                    {% if first_run %}<p class="ui-hint" id="passwordHint">At least 8 characters.</p>{% endif %}
                 </div>
+                {% if first_run %}
+                <div class="ui-field">
+                    <label class="ui-label" for="passwordConfirm">Repeat password</label>
+                    <input type="password" class="ui-input ui-input-lg" id="passwordConfirm" name="passwordConfirm" autocomplete="new-password" required>
+                </div>
+                {% else %}
                 <label class="login-remember">
                     <span class="ui-check"><input type="checkbox" id="remember" checked><span class="ui-check-box"></span></span>
                     <span>Keep me signed in for 30 days</span>
                 </label>
+                {% endif %}
                 <p class="ui-error-text" id="loginError" role="alert" hidden></p>
                 <button type="submit" class="ui-btn ui-btn-primary ui-btn-lg" id="loginBtn">
-                    <svg class="ico" aria-hidden="true"><use href="/static/icons.svg#i-unlock"></use></svg><span>Sign in</span>
+                    <svg class="ico" aria-hidden="true"><use href="/static/icons.svg#i-unlock"></use></svg><span>{{ "Create login" if first_run else "Sign in" }}</span>
                 </button>
             </form>
         </div>
@@ -91,6 +106,7 @@
             var form = document.getElementById('loginForm');
             var errorBox = document.getElementById('loginError');
             var nextUrl = {{ next_url|tojson }};
+            var firstRun = {{ first_run|tojson }};
             form.addEventListener('submit', function (e) {
                 e.preventDefault();
                 var username = document.getElementById('username').value.trim();
@@ -100,7 +116,31 @@
                     errorBox.hidden = false;
                     return;
                 }
+                if (firstRun && password.length < 8) {
+                    errorBox.textContent = 'The password needs at least 8 characters.';
+                    errorBox.hidden = false;
+                    return;
+                }
+                if (firstRun && password !== document.getElementById('passwordConfirm').value) {
+                    errorBox.textContent = 'The passwords do not match.';
+                    errorBox.hidden = false;
+                    return;
+                }
                 errorBox.hidden = true;
+                if (firstRun) {
+                    UI.guard(document.getElementById('loginBtn'), function () {
+                        return UI.fetchJSON('/api/auth/setup', {
+                            method: 'POST',
+                            body: { username: username, password: password },
+                        }).then(function () {
+                            window.location.replace(nextUrl || '/');
+                        }, function (err) {
+                            errorBox.textContent = err.message || 'Could not create the login.';
+                            errorBox.hidden = false;
+                        });
+                    }, 'Creating…');
+                    return;
+                }
                 UI.guard(document.getElementById('loginBtn'), function () {
                     return UI.fetchJSON('/api/auth/login', {
                         method: 'POST',

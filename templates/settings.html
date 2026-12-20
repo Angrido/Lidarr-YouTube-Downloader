@@ -2677,7 +2677,7 @@ SABnzbd client   → URL Base:  /api/sabnzbd/</pre>
             if (st.enabled) text = 'On for “' + st.username + '”' + (fromEnv ? ', set by AUTH_USERNAME / AUTH_PASSWORD.' : '.');
             $('authStatusText').textContent = text;
             $('authLogoutBtn').hidden = !(st.enabled && st.logged_in);
-            $('authDisableBtn').hidden = !st.enabled || fromEnv;
+            $('authDisableBtn').hidden = !st.enabled || fromEnv || !!st.required;
             $('authSaveLabel').textContent = st.enabled ? 'Update login' : 'Turn on login';
             ['authUsername', 'authPassword', 'authPasswordConfirm', 'authSaveBtn'].forEach((id) => { $(id).disabled = fromEnv; });
             if (!$('authUsername').value) $('authUsername').value = st.username || '';

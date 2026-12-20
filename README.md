@@ -239,9 +239,10 @@ docker compose up -d
 | `LIDARR_PATH` | `/music` | Your music library, as mounted in the container |
 | `PUID` / `PGID` / `UMASK` | `1000` / `1000` / `002` | File ownership, matching Lidarr |
 | `ALLOWED_HOSTS` | `192.168.1.10,music.example.com` | Optional. When set, requests whose `Host` header is not listed get a 400, which blocks DNS-rebinding attacks. List every address you (or Lidarr's download-client bridge) use to reach the app; `localhost` is always allowed and `*.example.com` matches sub-domains. Empty (default) accepts any host. |
-| `AUTH_USERNAME` / `AUTH_PASSWORD` | `admin` / `…` | Optional: require this login (otherwise turn it on in Settings › Security) |
+| `AUTH_USERNAME` / `AUTH_PASSWORD` | `admin` / `…` | Optional: use this login instead of the one created in the web UI |
+| `AUTH_REQUIRED` | `false` | Login is required: on first visit the app asks you to create a username and password. Set `false` only when a reverse proxy in front already authenticates every request. |
 
-Audio format and quality, parallel tracks, match threshold, forbidden words, scheduler, notifications (Telegram, Discord, ntfy, Apprise), the Lidarr tag for downloaded artists, the optional login, AcoustID and yt-dlp tuning are all set in **Settings**. Explore's default region and language come from `EXPLORE_COUNTRY` (default `IT`) and `EXPLORE_LANGUAGE` (default `en`); the chart country can also be switched right on the Explore page.
+Audio format and quality, parallel tracks, match threshold, forbidden words, scheduler, notifications (Telegram, Discord, ntfy, Apprise), the Lidarr tag for downloaded artists, the login, AcoustID and yt-dlp tuning are all set in **Settings**. Explore's default region and language come from `EXPLORE_COUNTRY` (default `IT`) and `EXPLORE_LANGUAGE` (default `en`); the chart country can also be switched right on the Explore page.
 
 <details>
 <summary><b>YouTube cookies</b> — when YouTube asks you to sign in</summary>

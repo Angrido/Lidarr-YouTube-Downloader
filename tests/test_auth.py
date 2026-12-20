@@ -241,3 +241,49 @@ class TestEnvCredentials:
             tag = sess["creds"]
         assert tag != hashlib.sha256(b"from-env-pass").hexdigest()[:16]
         assert other.get("/api/stats").status_code == 200
+
+
+class TestLoginRequired:
+    @pytest.fixture(autouse=True)
+    def _required(self, monkeypatch):
+        monkeypatch.delenv("AUTH_REQUIRED", raising=False)
+
+    def test_api_refused_until_login_is_created(self, client):
+        resp = client.get("/api/config")
+        assert resp.status_code == 401
+        assert resp.headers["X-Login-Required"] == "1"
+        assert client.get("/api/backup/export").status_code == 401
+        assert client.post("/api/config", json={"log_level": "DEBUG"}).status_code == 401
+
+    def test_pages_redirect_to_first_run_login(self, client):
+        resp = client.get("/settings")
+        assert resp.status_code == 302
+        assert "/login?next=" in resp.headers["Location"]
+        page = client.get("/login")
+        assert page.status_code == 200
+        assert b"Create your login" in page.data
+
+    def test_public_endpoints_stay_open(self, client):
+        assert client.get("/api/health").status_code == 200
+        assert client.get("/api/sabnzbd/api?mode=version").status_code == 200
+
+    def test_first_run_setup_unlocks_the_app(self, client):
+        _enable(client)
+        assert client.get("/api/config").status_code == 200
+        assert _fresh(client).get("/api/config").status_code == 401
+
+    def test_cannot_turn_login_off(self, client):
+        _enable(client)
+        resp = client.post("/api/auth/disable")
+        assert resp.status_code == 409
+        assert "AUTH_REQUIRED" in resp.get_json()["message"]
+        assert client.get("/api/auth/status").get_json()["enabled"] is True
+
+    def test_status_reports_required(self, client):
+        _enable(client)
+        assert client.get("/api/auth/status").get_json()["required"] is True
+
+    def test_opt_out_keeps_the_app_open(self, client, monkeypatch):
+        monkeypatch.setenv("AUTH_REQUIRED", "false")
+        assert client.get("/api/config").status_code == 200
+        assert client.get("/login").status_code == 302
