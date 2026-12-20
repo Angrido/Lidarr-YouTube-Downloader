@@ -2594,6 +2594,9 @@ class TestStopReporting:
         monkeypatch.setattr(processing, "get_itunes_artwork", lambda *a: None)
         monkeypatch.setattr(processing, "get_deezer_artwork", lambda *a: None)
         monkeypatch.setattr(
+            processing, "get_cover_art_archive_artwork", lambda *a: None,
+        )
+        monkeypatch.setattr(
             processing, "find_album_on_ytmusic", lambda *a: None,
         )
         monkeypatch.setattr(processing, "get_valid_release_id", lambda a: 1)

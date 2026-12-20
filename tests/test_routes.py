@@ -3940,6 +3940,7 @@ class TestExploreArtistImport:
                 started["started"] = True
 
         monkeypatch.setattr(app_module.threading, "Thread", FakeThread)
+        monkeypatch.setattr(explore_routes.explore, "artist", lambda cid: {"name": "Zo killeuh"})
         resp = client.post("/api/explore/import-artist", json={"id": "UCZCjpHpj2MJ2Z_txErorumg"})
         assert resp.status_code == 200, resp.get_json()
         assert started["started"] and started["target"] is explore_routes._run_artist_import
@@ -4135,6 +4136,7 @@ class TestExploreArtistImport:
 
         import requests
         monkeypatch.setattr(requests, "get", lambda *a, **k: FakeResp())
+        monkeypatch.setattr(requests, "head", lambda *a, **k: FakeResp())
         monkeypatch.setattr(youtube_import, "download_youtube_candidate", fake_dl)
         monkeypatch.setattr(youtube_import, "tag_audio_file", lambda path, info, album, cover: tagged.append((album["releaseDate"], cover)))
         monkeypatch.setattr(youtube_import, "send_notifications", lambda *a, **k: None)
@@ -4146,6 +4148,34 @@ class TestExploreArtistImport:
         assert ok is True
         assert tagged == [("2021-01-01", b"JPEGDATA")]
         assert (target / "01 - One.mp3").exists()
+
+    def test_playlist_download_never_requests_an_unsafe_thumbnail(self, monkeypatch, tmp_path):
+        import requests
+        import youtube_import
+        target = tmp_path / "downloads" / "A" / "B"
+        monkeypatch.setattr("utils.DOWNLOAD_DIR", str(tmp_path / "downloads"))
+        fetched = []
+
+        def fake_dl(candidate, output_path, **kw):
+            with open(output_path + ".mp3", "wb") as f:
+                f.write(b"AUDIO")
+            return {"success": True, "youtube_title": candidate["title"]}
+
+        def record(url, *a, **k):
+            fetched.append(url)
+            raise requests.ConnectionError("blocked")
+
+        monkeypatch.setattr(requests, "get", record)
+        monkeypatch.setattr(requests, "head", record)
+        monkeypatch.setattr(youtube_import, "download_youtube_candidate", fake_dl)
+        monkeypatch.setattr(youtube_import, "tag_audio_file", lambda *a: None)
+        monkeypatch.setattr(youtube_import, "send_notifications", lambda *a, **k: None)
+        monkeypatch.setattr(youtube_import, "set_permissions", lambda *a, **k: None)
+        youtube_import._execute_playlist_download(
+            "A", "B", [{"url": "https://www.youtube.com/watch?v=aaaaaaaaaaa", "title": "One"}],
+            str(target), {"audio_format": "mp3"}, "http://192.168.1.1/admin", "", "",
+        )
+        assert "http://192.168.1.1/admin" not in fetched
 
     def test_playlist_download_runs_extras_and_records_source_format(
         self, monkeypatch, tmp_path,

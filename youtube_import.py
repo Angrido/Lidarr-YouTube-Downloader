@@ -665,6 +665,12 @@ def _maybe_scan_playlist_into_library(config, target_path, success_count):
         )
 
 
+def _is_cover_source(url):
+    return bool(url) and (
+        _is_safe_stream_url(url) or external_playlists.is_cover_url(url)
+    )
+
+
 def _execute_playlist_download(
     artist_name, album_title, entries, target_path, config, thumbnail_url="",
     source_url="", release_year="",
@@ -739,10 +745,7 @@ def _execute_playlist_download(
                 ts["error_message"] = str(exc)
             return
 
-        if thumbnail_url and (
-            _is_safe_stream_url(thumbnail_url)
-            or external_playlists.is_cover_url(thumbnail_url)
-        ):
+        if _is_cover_source(thumbnail_url):
             try:
                 import requests as req_lib
                 resp = req_lib.get(
@@ -1032,7 +1035,7 @@ def _execute_playlist_download(
                 f"Downloaded: {success_count}/{len(entries)} tracks"
             )
             verified_thumb = ""
-            if thumbnail_url:
+            if _is_cover_source(thumbnail_url):
                 try:
                     import requests as req_check
                     head = req_check.head(
