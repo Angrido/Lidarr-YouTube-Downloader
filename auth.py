@@ -153,6 +153,13 @@ def _session_ok(settings, cfg=None):
     )
 
 
+def signed_in_user(cfg=None):
+    settings = auth_settings(cfg)
+    if settings["enabled"] and _session_ok(settings, cfg):
+        return settings["username"]
+    return ""
+
+
 def _is_public(path):
     return path in PUBLIC_PATHS or path.startswith(PUBLIC_PREFIXES)
 

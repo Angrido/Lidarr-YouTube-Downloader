@@ -223,6 +223,25 @@ class TestLoginFlow:
         assert 429 in codes
 
 
+class TestUserMenu:
+    def test_signed_in_pages_show_the_user_and_sign_out(self, client):
+        _enable(client, username="<b>lucio</b>")
+        page = client.get("/").get_data(as_text=True)
+        assert 'Signed in as &lt;b&gt;lucio&lt;/b&gt;' in page
+        assert "<b>lucio</b>" not in page
+        assert page.count("data-sign-out") == 2
+
+    def test_no_menu_without_login(self, client):
+        assert "data-sign-out" not in client.get("/").get_data(as_text=True)
+
+    def test_no_menu_for_api_key_requests(self, client):
+        _enable(client)
+        key = client.get("/api/auth/status").get_json()["api_key"]
+        page = _fresh(client).get("/", headers={"X-Api-Key": key})
+        assert page.status_code == 200
+        assert "data-sign-out" not in page.get_data(as_text=True)
+
+
 class TestEnvCredentials:
     def test_env_credentials_enforced(self, client, monkeypatch):
         monkeypatch.setenv("AUTH_USERNAME", "admin")

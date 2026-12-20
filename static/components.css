@@ -626,6 +626,146 @@ code, kbd, pre, samp {
     color: var(--text-3);
 }
 
+.app-sidebar-foot:has(.app-user) {
+    flex-wrap: wrap;
+}
+
+.app-user {
+    position: relative;
+    flex: 1 1 100%;
+    min-width: 0;
+}
+
+.app-user-btn {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-2);
+    width: 100%;
+    min-height: 44px;
+    padding: var(--sp-1) var(--sp-2);
+    border: 0;
+    border-radius: var(--r-sm);
+    background: transparent;
+    color: var(--text-1);
+    font: inherit;
+    font-size: var(--text-callout);
+    font-weight: 600;
+    text-align: left;
+    cursor: pointer;
+    touch-action: manipulation;
+    transition: background var(--dur-fast) var(--ease);
+}
+
+.app-user-btn:hover,
+.app-user-btn[aria-expanded="true"] {
+    background: var(--fill-1);
+}
+
+.app-user-avatar {
+    flex: none;
+    display: grid;
+    place-items: center;
+    width: 30px;
+    height: 30px;
+    border-radius: var(--r-full);
+    background: var(--accent-soft);
+    color: var(--accent-text);
+    font-size: var(--text-callout);
+    font-weight: 700;
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent-base) 28%, transparent);
+}
+
+.app-user-name {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.app-user-chevron {
+    flex: none;
+    width: 16px;
+    height: 16px;
+    color: var(--text-3);
+    transition: transform var(--dur-fast) var(--ease);
+}
+
+.app-user-btn[aria-expanded="true"] .app-user-chevron {
+    transform: rotate(180deg);
+}
+
+.ui-menu.app-user-menu {
+    background: var(--bg-elevated);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    left: 0;
+    bottom: calc(100% + var(--sp-2));
+    min-width: 220px;
+}
+
+.app-user-menu-head {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    margin: 0 0 var(--sp-1);
+    padding: var(--sp-2) var(--sp-3) var(--sp-3);
+    border-bottom: 1px solid var(--separator);
+    color: var(--text-3);
+    font-size: var(--text-footnote);
+}
+
+.app-user-menu-head strong {
+    color: var(--text-1);
+    font-size: var(--text-callout);
+    overflow-wrap: anywhere;
+}
+
+.app-user-menu .ui-menu-item {
+    min-height: 40px;
+    text-decoration: none;
+}
+
+.app-user-menu .ui-menu-item .ico {
+    width: 18px;
+    height: 18px;
+}
+
+.app-user-menu .ui-menu-item-danger:hover,
+.app-user-menu .ui-menu-item-danger:focus-visible {
+    background: var(--danger-soft);
+    color: var(--danger);
+}
+
+.app-topbar-actions {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-1);
+}
+
+.app-topbar .app-user {
+    flex: none;
+}
+
+.app-topbar .app-user-btn {
+    width: 44px;
+    justify-content: center;
+    padding: 0;
+    border-radius: var(--r-full);
+}
+
+.app-topbar .app-user-name,
+.app-topbar .app-user-chevron {
+    display: none;
+}
+
+.app-topbar .ui-menu.app-user-menu {
+    left: auto;
+    right: 0;
+    bottom: auto;
+    top: calc(100% + var(--sp-2));
+}
+
 .app-main {
     flex: 1 1 auto;
     min-width: 0;
@@ -802,6 +942,10 @@ code, kbd, pre, samp {
     .app-nav-live + .app-nav-badge { margin-left: 0; }
     .app-sidebar-foot { flex-direction: column; padding-left: 0; padding-right: 0; }
     .app-sidebar-foot .app-version { display: none; }
+    .app-sidebar-foot .app-user { flex: none; align-self: center; }
+    .app-sidebar-foot .app-user-btn { width: 44px; justify-content: center; padding: 0; border-radius: var(--r-full); }
+    .app-sidebar-foot .app-user-name,
+    .app-sidebar-foot .app-user-chevron { display: none; }
     .app-main { padding: var(--sp-6) var(--sp-6) var(--sp-16); }
 }
 

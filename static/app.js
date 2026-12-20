@@ -289,6 +289,54 @@
         if (themeBtn) cycleTheme();
     });
 
+    function setUserMenu(wrap, open) {
+        var btn = wrap.querySelector(".app-user-btn");
+        var menu = wrap.querySelector(".app-user-menu");
+        if (!btn || !menu) return;
+        btn.setAttribute("aria-expanded", open ? "true" : "false");
+        menu.hidden = !open;
+    }
+
+    function closeUserMenus(except) {
+        document.querySelectorAll("[data-user-menu]").forEach(function (wrap) {
+            if (wrap !== except) setUserMenu(wrap, false);
+        });
+    }
+
+    function signOut(btn) {
+        setBusy(btn, true, "Signing out…");
+        fetch("/api/auth/logout", { method: "POST" }).catch(function () {}).then(function () {
+            location.href = "/login";
+        });
+    }
+
+    document.addEventListener("click", function (e) {
+        var t = e.target && e.target.closest ? e.target : null;
+        var wrap = t ? t.closest("[data-user-menu]") : null;
+        closeUserMenus(wrap);
+        if (!wrap) return;
+        var toggle = t.closest(".app-user-btn");
+        if (toggle) {
+            setUserMenu(wrap, toggle.getAttribute("aria-expanded") !== "true");
+            return;
+        }
+        var out = t.closest("[data-sign-out]");
+        if (out) signOut(out);
+    });
+
+    document.addEventListener("keydown", function (e) {
+        if (e.key !== "Escape") return;
+        var btn = document.querySelector('.app-user-btn[aria-expanded="true"]');
+        if (!btn) return;
+        setUserMenu(btn.closest("[data-user-menu]"), false);
+        btn.focus();
+    });
+
+    document.addEventListener("focusout", function (e) {
+        var wrap = e.target && e.target.closest ? e.target.closest("[data-user-menu]") : null;
+        if (wrap && !(e.relatedTarget && wrap.contains(e.relatedTarget))) setUserMenu(wrap, false);
+    });
+
     function confirmDialog(opts) {
         opts = typeof opts === "string" ? { message: opts } : opts || {};
         return new Promise(function (resolve) {

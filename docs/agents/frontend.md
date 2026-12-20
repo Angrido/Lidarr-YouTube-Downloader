@@ -87,7 +87,9 @@ variables, theme toggles, navigation or Font Awesome**.
   `<svg class="ico"><use href="/static/icons.svg#i-name"></use></svg>`.
 - `templates/_head.html` (meta, manifest, CSS, pre-paint theme script,
   app.js), `templates/_nav.html` (sidebar + phone tab bar; set
-  `active_page` before including), `templates/_topbar.html` (phone header).
+  `active_page` before including), `templates/_topbar.html` (phone header),
+  `templates/_user_menu.html` (account menu in both; set `menu_id`, renders
+  only when `AUTH_USER` is set).
 - `templates/index.html` — Library: status tiles, missing-albums grid /
   list / table, search and sort. Per-album checkboxes drive the floating
   **bulk-action bar** (`/api/download/queue/bulk`); `selectedAlbums` Set

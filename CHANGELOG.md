@@ -25,6 +25,12 @@
 - Lidarr deleting a download-client job with *delete files* can no longer
   remove the whole download folder when the job pointed at it.
 
+### Added
+- **Account menu**: once signed in, the sidebar (and the avatar in the phone
+  top bar) shows who is signed in, with *Sign out* and a shortcut to
+  Settings › Security, so logging out no longer means digging through
+  Settings.
+
 ### Fixed
 - A queue moving only a few tracks a day showed "0.0 tracks/min" beside a
   days-long estimate; the pace now reads in tracks/h or tracks/day.

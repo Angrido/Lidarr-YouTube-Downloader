@@ -229,6 +229,7 @@ def inject_version():
         "APP_VERSION": VERSION,
         "UI_ACCENT": cfg.get("ui_accent", "#7c5cff"),
         "UI_AURA_MODE": cfg.get("ui_aura_mode", "cover"),
+        "AUTH_USER": auth.signed_in_user(cfg),
     }
 
 
