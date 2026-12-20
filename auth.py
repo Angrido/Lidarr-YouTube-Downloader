@@ -266,9 +266,16 @@ def api_auth_status():
     })
 
 
-def _validate_credentials(username, password):
+def _username_error(username):
     if not username or len(username) > USERNAME_MAX_LENGTH:
         return "Enter a username (up to 64 characters)."
+    return None
+
+
+def _validate_credentials(username, password):
+    error = _username_error(username)
+    if error:
+        return error
     if len(password) < MIN_PASSWORD_LENGTH:
         return f"The password needs at least {MIN_PASSWORD_LENGTH} characters."
     return None
@@ -289,13 +296,15 @@ def api_auth_setup():
     data = _json_object()
     username = (_str_field(data, "username") or "").strip()
     password = _str_field(data, "password") or ""
-    current = auth_settings()
-    if current["enabled"] and not password and username:
+    keep_password = auth_settings()["enabled"] and not password and username
+    error = (
+        _username_error(username) if keep_password
+        else _validate_credentials(username, password)
+    )
+    if error:
+        return jsonify({"success": False, "message": error}), 400
+    if keep_password:
         password = None
-    else:
-        error = _validate_credentials(username, password)
-        if error:
-            return jsonify({"success": False, "message": error}), 400
 
     def mutate(cfg):
         cfg["auth_enabled"] = True

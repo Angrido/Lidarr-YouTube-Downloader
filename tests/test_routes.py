@@ -3649,6 +3649,11 @@ class TestJsonBodyValidation:
         resp = client.put("/api/download/queue/reorder", json=[1, 2])
         assert resp.status_code == 400
 
+    @pytest.mark.parametrize("queue", [[1, {"a": 1}], [1, [2]], ["1"], [True]])
+    def test_reorder_rejects_non_album_ids(self, client, queue):
+        resp = client.put("/api/download/queue/reorder", json={"queue": queue})
+        assert resp.status_code == 400
+
     def test_ytdlp_formats_non_string_url(self, client):
         resp = client.post("/api/ytdlp/formats", json={"url": 5})
         assert resp.status_code == 400

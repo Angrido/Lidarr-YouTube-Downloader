@@ -783,3 +783,13 @@ def test_removing_a_grab_from_the_queue_drops_its_job(client, remove):
     assert all(j["album_id"] != 42 for j in models.get_all_client_jobs())
     # A job that is already running is not touched by the queue buttons.
     assert download_client.is_client_album(43)
+
+
+def test_delete_files_never_removes_the_download_folder_itself(tmp_path, monkeypatch):
+    base = tmp_path / "downloads"
+    (base / "Artist" / "Album").mkdir(parents=True)
+    monkeypatch.setattr(download_client, "DOWNLOAD_DIR", str(base))
+    download_client._safe_rmtree(str(base))
+    assert (base / "Artist" / "Album").is_dir()
+    download_client._safe_rmtree(str(base / "Artist" / "Album"))
+    assert not (base / "Artist" / "Album").exists()

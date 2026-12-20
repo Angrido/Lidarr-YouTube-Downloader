@@ -192,6 +192,13 @@ class TestLoginFlow:
         assert saved["auth_password_hash"] == before
         assert client.get("/api/stats").status_code == 200
 
+    def test_rename_without_password_still_limits_the_username(self, client, tmp_path):
+        _enable(client)
+        resp = client.post("/api/auth/setup", json={"username": "x" * 65, "password": ""})
+        assert resp.status_code == 400
+        saved = json.loads((tmp_path / "config.json").read_text())
+        assert saved["auth_username"] == "lucio"
+
     def test_password_change_signs_out_other_sessions(self, client):
         _enable(client)
         other = _fresh(client)

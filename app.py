@@ -1568,8 +1568,10 @@ def api_pause_queue():
 @app.route("/api/download/queue/reorder", methods=["PUT"])
 def api_reorder_queue():
     new_order = _json_object().get("queue", [])
-    if not isinstance(new_order, list):
-        return jsonify({"success": False, "message": "queue must be a list"}), 400
+    if not isinstance(new_order, list) or not all(map(_is_album_id, new_order)):
+        return jsonify(
+            {"success": False, "message": "queue must be a list of album ids"}
+        ), 400
     models.reorder_queue(new_order)
     return jsonify({"success": True})
 
