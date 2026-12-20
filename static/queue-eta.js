@@ -101,8 +101,9 @@
         if ((data.warnings || []).indexOf("slowdown") >= 0 && w["1h"] && !held) {
             out.tone = "warning";
             out.icon = "alert";
-            out.hints.push("The last hour ran at " + pace(w["1h"].per_min) + ", well under the "
-                + (BASIS[r.basis] || r.basis) + " pace — the estimate may be optimistic.");
+            out.hints.push((w["1h"].per_min > 0
+                ? "The last hour ran at " + pace(w["1h"].per_min) + ", well under the " + (BASIS[r.basis] || r.basis) + " pace"
+                : "Nothing was tried in the last hour") + " — the estimate may be optimistic.");
         }
         if ((data.warnings || []).indexOf("high_failures") >= 0) {
             out.tone = "warning";
