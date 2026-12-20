@@ -64,6 +64,7 @@ the `--demo` preview running. Real run / Docker / env vars: `docs/agents/ops.md`
 - **Schema change:** bump `SCHEMA_VERSION` in `db.py`, add `migrate_vN_to_vN+1(conn)`, register it in `_run_migrations()`, run `tests/test_db.py`. Update the schema list in `docs/agents/database.md`.
 - **Negative `album_id`** = YouTube playlist import. Never join it to Lidarr or send it to the Lidarr API.
 - **Every early exit of `process_album_download`** writes a log (`processing._log_album_error()`), or the scheduler re-queues the album every cycle.
+- **Host allow-lists** (`_is_safe_stream_url`, `_validate_youtube_url`, cover/thumbnail checks) read the host with `utils.url_hostname()`, never `urlparse().hostname`: requests and urllib disagree on `https://a\@b/`.
 - **New yt-dlp / YouTube `requests` call site:** options via `_build_common_opts` or `vpn.ytdlp_opts()` / `vpn.requests_proxies()`, cookies only via `downloader.cookiefile_for_ytdlp()` (never the user's file), and add a test to `tests/test_vpn.py::TestProxyCallSites`.
 - **Every download path** (Lidarr album, manual/retry, YouTube import) calls `metadata.apply_file_extras()` on the final file and records `dl_result["source_format"]`.
 - **New config key:** add to `ALLOWED_CONFIG_KEYS`, typed in `coerce_config_value()`; secrets go in `SECRET_CONFIG_KEYS` (masked, kept when the mask is POSTed back). Auth keys never go in `ALLOWED_CONFIG_KEYS`.
