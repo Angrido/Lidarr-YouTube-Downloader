@@ -13,6 +13,15 @@
 - The session cookie no longer carries a plain hash of `AUTH_PASSWORD`
   (it is now keyed with the session secret): everyone signs in once again.
 - The thumbnail proxy serves only raster images (no SVG), sandboxed.
+- URLs such as `https://127.0.0.1\@i.ytimg.com/` passed the YouTube and
+  thumbnail host checks while the request went to `127.0.0.1` (the URL
+  parsers disagree on `\`): every host allow-list now refuses backslashes,
+  spaces and `user@` in the address. The thumbnail proxy also stops at 8 MB.
+- A wrong username no longer answers faster than a wrong password, so the
+  login does not tell whether a username exists. Responses carry
+  `X-Content-Type-Options: nosniff` and `Referrer-Policy: same-origin`.
+- Lidarr deleting a download-client job with *delete files* can no longer
+  remove the whole download folder when the job pointed at it.
 
 ### Added
 - **Stuck albums no longer stop the queue** (issue #129). An album that
@@ -177,6 +186,15 @@
   Explore / Check / Sync buttons fit on one row.
 
 ### Fixed
+- A queue moving only a few tracks a day showed "0.0 tracks/min" beside a
+  days-long estimate; the pace now reads in tracks/h or tracks/day.
+- The Library card showed yt-dlp's raw speed ("3.18MiB/s", or "N/A"); it
+  now matches the Downloads page.
+- On touch screens the settings search and section pills, accent swatches,
+  queue move buttons, checkboxes and Explore's numbered play buttons reach
+  the 44 px touch target.
+- Reordering the queue with a malformed body answered HTTP 500; renaming
+  the login without a new password skipped the username length limit.
 - **Never download really means never**: excluding an album now also drops
   its waiting Lidarr grab (it used to stay *Queued* and come back after a
   restart), is refused while the album runs as a Lidarr grab, and the
