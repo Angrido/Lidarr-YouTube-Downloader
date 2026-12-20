@@ -1,6 +1,6 @@
 # Changelog
 
-## 2.0.2
+## 2.0.3
 
 ### Security
 - **Login is now required** (GHSA-4xr7-9rvf-hcwc). Until a username and
@@ -24,6 +24,38 @@
   `X-Content-Type-Options: nosniff` and `Referrer-Policy: same-origin`.
 - Lidarr deleting a download-client job with *delete files* can no longer
   remove the whole download folder when the job pointed at it.
+
+### Fixed
+- A queue moving only a few tracks a day showed "0.0 tracks/min" beside a
+  days-long estimate; the pace now reads in tracks/h or tracks/day.
+- The Library card showed yt-dlp's raw speed ("3.18MiB/s", or "N/A"); it
+  now matches the Downloads page.
+- On touch screens the settings search and section pills, accent swatches,
+  queue move buttons, checkboxes and Explore's numbered play buttons reach
+  the 44 px touch target.
+- Reordering the queue with a malformed body answered HTTP 500; renaming
+  the login without a new password skipped the username length limit.
+- **Never download really means never**: excluding an album now also drops
+  its waiting Lidarr grab (it used to stay *Queued* and come back after a
+  restart), is refused while the album runs as a Lidarr grab, and the
+  download buttons and `POST /api/download/…` refuse an excluded album
+  (409). The sync status count leaves excluded albums out.
+- **Stop keeps Lidarr's grabs running**: the Stop button stopped every
+  Lidarr grab downloading in parallel too, and each one vanished from
+  Lidarr's queue. It now stops only the album shown.
+- **Stuck-album watchdog**: copying a finished album to a slow library
+  share no longer counts as "no progress" (it restarted the app in the
+  middle of the copy), and a Lidarr grab the watchdog stops is reported to
+  Lidarr as failed, so Lidarr searches again, instead of disappearing.
+- **Daily backup on a full disk**: a failed backup retried every 10
+  seconds and left a partial copy each time; it now cleans up and waits an
+  hour. An invalid `auto_backup_keep`, `daily_summary_hour` or
+  `stall_timeout_minutes` in config.json falls back to the default.
+- **Login**: a username or API key with accented letters (e.g. `lucà`)
+  gave an error 500 and the account could never sign in; a `next=/\host`
+  link after login could send the browser to another site.
+
+## 2.0.2
 
 ### Added
 - **Stuck albums no longer stop the queue** (issue #129). An album that
@@ -188,34 +220,6 @@
   Explore / Check / Sync buttons fit on one row.
 
 ### Fixed
-- A queue moving only a few tracks a day showed "0.0 tracks/min" beside a
-  days-long estimate; the pace now reads in tracks/h or tracks/day.
-- The Library card showed yt-dlp's raw speed ("3.18MiB/s", or "N/A"); it
-  now matches the Downloads page.
-- On touch screens the settings search and section pills, accent swatches,
-  queue move buttons, checkboxes and Explore's numbered play buttons reach
-  the 44 px touch target.
-- Reordering the queue with a malformed body answered HTTP 500; renaming
-  the login without a new password skipped the username length limit.
-- **Never download really means never**: excluding an album now also drops
-  its waiting Lidarr grab (it used to stay *Queued* and come back after a
-  restart), is refused while the album runs as a Lidarr grab, and the
-  download buttons and `POST /api/download/…` refuse an excluded album
-  (409). The sync status count leaves excluded albums out.
-- **Stop keeps Lidarr's grabs running**: the Stop button stopped every
-  Lidarr grab downloading in parallel too, and each one vanished from
-  Lidarr's queue. It now stops only the album shown.
-- **Stuck-album watchdog**: copying a finished album to a slow library
-  share no longer counts as "no progress" (it restarted the app in the
-  middle of the copy), and a Lidarr grab the watchdog stops is reported to
-  Lidarr as failed, so Lidarr searches again, instead of disappearing.
-- **Daily backup on a full disk**: a failed backup retried every 10
-  seconds and left a partial copy each time; it now cleans up and waits an
-  hour. An invalid `auto_backup_keep`, `daily_summary_hour` or
-  `stall_timeout_minutes` in config.json falls back to the default.
-- **Login**: a username or API key with accented letters (e.g. `lucà`)
-  gave an error 500 and the account could never sign in; a `next=/\host`
-  link after login could send the browser to another site.
 - **Restart loop after a yt-dlp release** (issue #132) — the startup
   update check compared version strings, so `2026.12.06` (installed) and
   `2026.12.6` (PyPI) looked different: every boot reinstalled the same

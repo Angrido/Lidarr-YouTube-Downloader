@@ -73,7 +73,7 @@ the `--demo` preview running. Real run / Docker / env vars: `docs/agents/ops.md`
 - **Frontend:** no per-page colour variables, theme toggles, navigation or Font Awesome; accent colours derive from `--accent-base`; dark tokens are declared twice in `components.css` (change both); no backdrop blur on `.ui-album`.
 - **Log icons** must be East_Asian_Width "W" (a test enforces it); album-run lines are indented three spaces; threads started inside a track run in `contextvars.copy_context()`.
 - **Dependencies are unpinned on purpose** (latest everything). Hold one back only with `pkg<X` plus a comment saying why and when to lift it.
-- **Release:** bump `version.py`, add a `## X.Y.Z` section at the top of `CHANGELOG.md`, update the README badge. Current: 2.0.2 being prepared on `beta` (2.0.1 published).
+- **Release:** bump `version.py`, add a `## X.Y.Z` section at the top of `CHANGELOG.md`, update the README badge. Current: 2.0.3 being prepared on `beta` (2.0.2 published).
 
 ## Don't read whole
 
