@@ -16,7 +16,9 @@
 - URLs such as `https://127.0.0.1\@i.ytimg.com/` passed the YouTube and
   thumbnail host checks while the request went to `127.0.0.1` (the URL
   parsers disagree on `\`): every host allow-list now refuses backslashes,
-  spaces and `user@` in the address. The thumbnail proxy also stops at 8 MB.
+  spaces and `user@` in the address. The thumbnail proxy also stops at 8 MB,
+  and a playlist import no longer sends a request to a cover URL outside the
+  allowed image hosts (it used to probe it for the notification).
 - A wrong username no longer answers faster than a wrong password, so the
   login does not tell whether a username exists. Responses carry
   `X-Content-Type-Options: nosniff` and `Referrer-Policy: same-origin`.
