@@ -16,6 +16,7 @@ os.environ["DOWNLOAD_PATH"] = os.path.join(_tmp, "downloads")
 os.environ["LIDARR_PATH"] = os.path.join(_tmp, "music")
 os.environ.setdefault("LIDARR_URL", "http://lidarr.invalid:8686")
 os.environ.setdefault("LIDARR_API_KEY", "preview")
+os.environ.setdefault("AUTH_REQUIRED", "false")
 
 import config  # noqa: E402
 

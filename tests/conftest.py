@@ -6,6 +6,11 @@ import config
 
 
 @pytest.fixture(autouse=True)
+def _login_not_required(monkeypatch):
+    monkeypatch.setenv("AUTH_REQUIRED", "false")
+
+
+@pytest.fixture(autouse=True)
 def _reset_config_cache():
     """Clear the load_config cache around every test.
 

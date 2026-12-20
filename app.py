@@ -2159,6 +2159,9 @@ def _sanitize_stream_url(stream_url):
 
 
 _THUMBNAIL_MAX_REDIRECTS = 3
+_THUMBNAIL_TYPES = frozenset({
+    "image/jpeg", "image/png", "image/webp", "image/gif", "image/avif",
+})
 
 
 @app.route("/api/thumbnail")
@@ -2195,7 +2198,8 @@ def api_thumbnail_proxy():
             if not _is_safe_stream_url(url):
                 return _text_error("Invalid thumbnail URL", 400)
         content_type = resp.headers.get("Content-Type", "image/jpeg")
-        if resp.status_code != 200 or not content_type.startswith("image/"):
+        mime = content_type.split(";")[0].strip().lower()
+        if resp.status_code != 200 or mime not in _THUMBNAIL_TYPES:
             logger.debug(
                 "Thumbnail proxy upstream %d (%s) for %s",
                 resp.status_code, content_type[:40], url[:120],
@@ -2208,6 +2212,7 @@ def api_thumbnail_proxy():
                 "Content-Type": content_type,
                 "Cache-Control": "public, max-age=86400",
                 "X-Content-Type-Options": "nosniff",
+                "Content-Security-Policy": "default-src 'none'; sandbox",
             },
         )
     except Exception as e:
@@ -2281,6 +2286,16 @@ if __name__ == "__main__":
     lidarr_sync.trigger_sync()
     flask_host = os.environ.get("FLASK_HOST", "0.0.0.0")
     flask_port = int(os.environ.get("FLASK_PORT", "5000"))
+    login = auth.auth_settings()
+    if not login["enabled"] and not login["required"] and flask_host not in (
+        "127.0.0.1", "localhost", "::1",
+    ):
+        logger.warning(
+            "Login is off (AUTH_REQUIRED=false) while listening on %s: anyone"
+            " who can reach the app can change settings and download the"
+            " database",
+            flask_host,
+        )
     logutil.milestone(
         logger,
         "Ready on http://%s:%d",

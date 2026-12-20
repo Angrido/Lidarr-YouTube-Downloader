@@ -7,6 +7,7 @@ import urllib.parse
 
 from flask import (
     Blueprint,
+    current_app,
     jsonify,
     redirect,
     render_template,
@@ -32,6 +33,7 @@ PUBLIC_PATHS = frozenset({
     "/favicon.ico", "/health", "/api/health",
 })
 PUBLIC_PREFIXES = ("/static/", "/api/newznab/", "/api/sabnzbd/")
+FIRST_RUN_PATHS = frozenset({"/api/auth/setup"})
 
 
 def _secret_key_path():
@@ -68,10 +70,18 @@ def _env_credentials():
     return None
 
 
+def login_required():
+    value = (os.getenv("AUTH_REQUIRED") or "").strip().lower()
+    return value not in ("false", "0", "no", "off")
+
+
 def auth_settings(cfg=None):
     env = _env_credentials()
     if env:
-        return {"enabled": True, "username": env[0], "from_env": True}
+        return {
+            "enabled": True, "username": env[0], "from_env": True,
+            "required": True,
+        }
     cfg = cfg or load_config()
     enabled = (
         cfg.get("auth_enabled") is True
@@ -82,6 +92,7 @@ def auth_settings(cfg=None):
         "enabled": enabled,
         "username": cfg.get("auth_username") or "",
         "from_env": False,
+        "required": login_required(),
     }
 
 
@@ -118,7 +129,12 @@ def _api_key_ok(cfg):
 def _credentials_tag(cfg=None):
     env = _env_credentials()
     secret = env[1] if env else (cfg or load_config()).get("auth_password_hash") or ""
-    return hashlib.sha256(secret.encode()).hexdigest()[:16]
+    if not current_app.secret_key:
+        current_app.secret_key = _load_secret_key()
+    key = current_app.secret_key
+    if isinstance(key, str):
+        key = key.encode()
+    return hmac.new(key, secret.encode(), hashlib.sha256).hexdigest()[:16]
 
 
 def _start_session(username, cfg=None):
@@ -163,8 +179,9 @@ def require_login():
     cfg = load_config()
     settings = auth_settings(cfg)
     if not settings["enabled"]:
-        return None
-    if _session_ok(settings, cfg) or _api_key_ok(cfg):
+        if not settings["required"] or request.path in FIRST_RUN_PATHS:
+            return None
+    elif _session_ok(settings, cfg) or _api_key_ok(cfg):
         return None
     if _wants_html():
         nxt = request.full_path if request.query_string else request.path
@@ -194,10 +211,13 @@ def init_app(app):
 
 @bp.route("/login")
 def login_page():
-    if not auth_settings()["enabled"]:
+    settings = auth_settings()
+    if not settings["enabled"] and not settings["required"]:
         return redirect("/")
     return render_template(
-        "login.html", next_url=_safe_next(request.args.get("next", "")),
+        "login.html",
+        next_url=_safe_next(request.args.get("next", "")),
+        first_run=not settings["enabled"],
     )
 
 
@@ -298,6 +318,11 @@ def api_auth_disable():
         return jsonify({
             "success": False,
             "message": "Login is set by AUTH_USERNAME / AUTH_PASSWORD",
+        }), 409
+    if login_required():
+        return jsonify({
+            "success": False,
+            "message": "Login is required. Set AUTH_REQUIRED=false to run without it.",
         }), 409
 
     def mutate(cfg):

@@ -2,6 +2,18 @@
 
 ## 2.0.2
 
+### Security
+- **Login is now required** (GHSA-4xr7-9rvf-hcwc). Until a username and
+  password exist, every page opens a *Create your login* screen and the API
+  answers 401, so nobody on the network can read or change the settings or
+  download the database. Lidarr's Newznab / SABnzbd bridge and
+  `/api/health` keep working. Existing installs see the screen once; set
+  `AUTH_REQUIRED=false` only behind a reverse proxy that already
+  authenticates, and the app then warns at startup.
+- The session cookie no longer carries a plain hash of `AUTH_PASSWORD`
+  (it is now keyed with the session secret): everyone signs in once again.
+- The thumbnail proxy serves only raster images (no SVG), sandboxed.
+
 ### Added
 - **Stuck albums no longer stop the queue** (issue #129). An album that
   makes no progress for `stall_timeout_minutes` (Settings › Automation ›
