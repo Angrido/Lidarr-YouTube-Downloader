@@ -104,14 +104,16 @@ def _password_ok(username, password, cfg=None):
         ) and hmac.compare_digest(password.encode(), env[1].encode())
     cfg = cfg or load_config()
     stored_hash = cfg.get("auth_password_hash") or ""
-    if not stored_hash or not hmac.compare_digest(
-        username.encode(), (cfg.get("auth_username") or "").encode(),
-    ):
+    if not stored_hash:
         return False
+    username_ok = hmac.compare_digest(
+        username.encode(), (cfg.get("auth_username") or "").encode(),
+    )
     try:
-        return check_password_hash(stored_hash, password)
+        password_ok = check_password_hash(stored_hash, password)
     except (ValueError, TypeError):
         return False
+    return username_ok and password_ok
 
 
 def _api_key_ok(cfg):
@@ -237,7 +239,7 @@ def api_login():
     if not settings["enabled"]:
         return jsonify({"success": True, "next": "/"})
     if not _password_ok(username, password):
-        logger.warning("Failed login for '%s' from %s", username[:64], client_ip)
+        logger.warning("Failed login for %r from %s", username[:64], client_ip)
         return jsonify({
             "success": False, "message": "Wrong username or password",
         }), 401

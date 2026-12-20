@@ -173,6 +173,13 @@ def _reject_cross_site_writes():
 auth.init_app(app)
 
 
+@app.after_request
+def _security_headers(response):
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("Referrer-Policy", "same-origin")
+    return response
+
+
 def _is_album_id(value):
     return type(value) is int and value > 0
 

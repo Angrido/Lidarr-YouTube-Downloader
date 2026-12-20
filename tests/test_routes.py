@@ -60,6 +60,11 @@ class TestHealthRoute:
     def test_health_alias(self, client):
         assert client.get("/health").status_code == 200
 
+    def test_responses_carry_security_headers(self, client):
+        resp = client.get("/api/health")
+        assert resp.headers["X-Content-Type-Options"] == "nosniff"
+        assert resp.headers["Referrer-Policy"] == "same-origin"
+
 
 class TestHistoryRoutes:
     def test_get_history_empty(self, client):
