@@ -4600,6 +4600,17 @@ class TestThumbnailProxy:
         assert resp.status_code == 502
         assert b"<" not in resp.data
 
+    def test_refuses_svg_from_an_allowed_host(self, client, monkeypatch):
+        self._patch(monkeypatch, [self._Resp(content_type="image/svg+xml")])
+        resp = client.get("/api/thumbnail?url=https://lh3.googleusercontent.com/x")
+        assert resp.status_code == 502
+        assert b"<" not in resp.data
+
+    def test_image_is_sandboxed(self, client, monkeypatch):
+        self._patch(monkeypatch, [self._Resp()])
+        resp = client.get("/api/thumbnail?url=https://i.ytimg.com/vi/x/hq.jpg")
+        assert "sandbox" in resp.headers["Content-Security-Policy"]
+
     def test_follows_redirects_only_to_allowed_hosts(self, client, monkeypatch):
         fetched = self._patch(monkeypatch, [
             self._Resp(status=302, location="https://yt3.googleusercontent.com/a"),
