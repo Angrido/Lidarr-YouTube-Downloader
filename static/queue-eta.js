@@ -40,6 +40,12 @@
         return (Math.round(value * 10) / 10).toFixed(1);
     }
 
+    function pace(perMin) {
+        if (perMin >= 0.95) return rate(perMin) + " tracks/min";
+        if (perMin * 60 >= 0.95) return rate(perMin * 60) + " tracks/h";
+        return rate(perMin * 1440) + " tracks/day";
+    }
+
     function describe(data, opts) {
         opts = opts || {};
         var fmt = opts.fmt || function (n) { return Number(n).toLocaleString(); };
@@ -87,7 +93,7 @@
 
         var parts = [fmt(q.albums) + " album" + (q.albums === 1 ? "" : "s"),
                      "~" + fmt(q.tracks) + " tracks"];
-        if (r.per_min) parts.push(rate(r.per_min) + " tracks/min (" + (BASIS[r.basis] || r.basis) + ")");
+        if (r.per_min) parts.push(pace(r.per_min) + " (" + (BASIS[r.basis] || r.basis) + ")");
         if (eta && !held) parts.push("most likely " + central + ", around " + finish);
         out.detail = parts.join(" · ");
 
@@ -95,8 +101,9 @@
         if ((data.warnings || []).indexOf("slowdown") >= 0 && w["1h"] && !held) {
             out.tone = "warning";
             out.icon = "alert";
-            out.hints.push("The last hour ran at " + rate(w["1h"].per_min) + " tracks/min, well under the "
-                + (BASIS[r.basis] || r.basis) + " pace — the estimate may be optimistic.");
+            out.hints.push((w["1h"].per_min > 0
+                ? "The last hour ran at " + pace(w["1h"].per_min) + ", well under the " + (BASIS[r.basis] || r.basis) + " pace"
+                : "Nothing was tried in the last hour") + " — the estimate may be optimistic.");
         }
         if ((data.warnings || []).indexOf("high_failures") >= 0) {
             out.tone = "warning";
@@ -115,8 +122,8 @@
         if (eta) {
             var h = r.hourly || {};
             out.explain.push("Range: from the slower and the quicker quarter of the last 24 hours"
-                + (h.slow != null ? " (" + rate(h.slow) + " and " + rate(h.fast) + " tracks/min)" : "")
-                + (w["7d"] && w["7d"].per_min ? " and the 7-day pace (" + rate(w["7d"].per_min) + ")" : "")
+                + (h.slow != null ? " (" + pace(h.slow) + " and " + pace(h.fast) + ")" : "")
+                + (w["7d"] && w["7d"].per_min ? " and the 7-day pace (" + pace(w["7d"].per_min) + ")" : "")
                 + ". It shows how much the pace moved lately, not a guarantee: the quality of the VPN addresses and tracks YouTube cannot match change it.");
         }
         if (data.expected_failures) {

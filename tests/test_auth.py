@@ -192,6 +192,13 @@ class TestLoginFlow:
         assert saved["auth_password_hash"] == before
         assert client.get("/api/stats").status_code == 200
 
+    def test_rename_without_password_still_limits_the_username(self, client, tmp_path):
+        _enable(client)
+        resp = client.post("/api/auth/setup", json={"username": "x" * 65, "password": ""})
+        assert resp.status_code == 400
+        saved = json.loads((tmp_path / "config.json").read_text())
+        assert saved["auth_username"] == "lucio"
+
     def test_password_change_signs_out_other_sessions(self, client):
         _enable(client)
         other = _fresh(client)
@@ -287,3 +294,21 @@ class TestLoginRequired:
         monkeypatch.setenv("AUTH_REQUIRED", "false")
         assert client.get("/api/config").status_code == 200
         assert client.get("/login").status_code == 302
+
+
+class TestLoginTiming:
+    def test_wrong_username_still_checks_the_password_hash(self, client, monkeypatch):
+        import auth
+
+        _enable(client)
+        calls = []
+        real = auth.check_password_hash
+        monkeypatch.setattr(
+            auth, "check_password_hash",
+            lambda h, p: calls.append(p) or real(h, p),
+        )
+        resp = _fresh(client).post(
+            "/api/auth/login", json={"username": "nobody", "password": "secret-pass"},
+        )
+        assert resp.status_code == 401
+        assert calls == ["secret-pass"]

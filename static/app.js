@@ -451,6 +451,12 @@
         return d.toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
     }
 
+    function formatSpeed(value) {
+        var s = String(value || "").trim();
+        if (!s || /^n\/?a$/i.test(s) || /unknown/i.test(s)) return "";
+        return s.replace(/([\d.])([KMG]i?B\/s)/, "$1 $2");
+    }
+
     function formatDuration(sec) {
         sec = Math.max(0, Math.round(Number(sec) || 0));
         var h = Math.floor(sec / 3600);
@@ -567,6 +573,7 @@
         poll: poll,
         relativeTime: relativeTime,
         formatDuration: formatDuration,
+        formatSpeed: formatSpeed,
         setTheme: setTheme,
         getTheme: readTheme,
         effectiveTheme: function () {

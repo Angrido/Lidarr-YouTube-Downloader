@@ -307,7 +307,7 @@ def _safe_rmtree(path):
     try:
         real = os.path.realpath(path)
         base = os.path.realpath(DOWNLOAD_DIR) if DOWNLOAD_DIR else ""
-        if base and (real == base or real.startswith(base + os.sep)):
+        if base and real.startswith(base + os.sep):
             shutil.rmtree(real, ignore_errors=True)
     except OSError:
         logger.warning("Failed to remove %s", path, exc_info=True)

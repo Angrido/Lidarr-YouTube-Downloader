@@ -344,8 +344,26 @@
 
         @media (max-width: 720px), (pointer: coarse) {
             .accent-swatch {
-                width: 40px;
-                height: 40px;
+                width: 44px;
+                height: 44px;
+            }
+            .settings-search .ui-input {
+                min-height: 44px;
+            }
+        }
+
+        @media (max-width: 720px), (max-width: 1099px) and (pointer: coarse) {
+            .settings-nav-list {
+                padding-block: 6px;
+                margin-block: -6px;
+            }
+            .settings-nav-link {
+                position: relative;
+            }
+            .settings-nav-link::after {
+                content: "";
+                position: absolute;
+                inset: -6px 0;
             }
         }
 

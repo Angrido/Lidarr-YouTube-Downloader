@@ -106,9 +106,20 @@ const tests = {
     const text = d.explain.join("\n");
     assert.ok(text.includes("about 30 are estimated at 14.5"), text);
     assert.ok(text.includes("pauses, VPN restarts and idle time"), text);
-    assert.ok(text.includes("2.4 and 3.9 tracks/min"), text);
-    assert.ok(text.includes("7-day pace (4.5)"), text);
+    assert.ok(text.includes("2.4 tracks/min and 3.9 tracks/min"), text);
+    assert.ok(text.includes("7-day pace (4.5 tracks/min)"), text);
     assert.ok(text.includes("22000 tracks (16 %)"), text);
+  },
+  "an idle last hour says so instead of a zero pace"() {
+    const d = describe(data({ warnings: ["slowdown"], rate: { basis: "24h", per_min: 2, windows: { "1h": { per_min: 0 } }, hourly: {} } }), OPTS);
+    assert.ok(d.hints[0].startsWith("Nothing was tried in the last hour"), d.hints[0]);
+  },
+  "a slow pace switches to tracks per hour or per day instead of 0.0/min"() {
+    const hourly = describe(data({ rate: { basis: "24h", per_min: 0.03, windows: {}, hourly: {} } }), OPTS);
+    assert.ok(hourly.detail.includes("1.8 tracks/h (24 h)"), hourly.detail);
+    const daily = describe(data({ rate: { basis: "7d", per_min: 0.0063, windows: {}, hourly: {} } }), OPTS);
+    assert.ok(daily.detail.includes("9.1 tracks/day (7 days)"), daily.detail);
+    assert.ok(!daily.detail.includes("0.0"), daily.detail);
   },
 };
 

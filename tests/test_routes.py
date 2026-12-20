@@ -60,6 +60,11 @@ class TestHealthRoute:
     def test_health_alias(self, client):
         assert client.get("/health").status_code == 200
 
+    def test_responses_carry_security_headers(self, client):
+        resp = client.get("/api/health")
+        assert resp.headers["X-Content-Type-Options"] == "nosniff"
+        assert resp.headers["Referrer-Policy"] == "same-origin"
+
 
 class TestHistoryRoutes:
     def test_get_history_empty(self, client):
@@ -1714,6 +1719,25 @@ class TestYoutubeStreamValidation:
 
 class TestSafeStreamUrl:
     """Tests for _is_safe_stream_url CDN allowlist."""
+
+    @pytest.mark.parametrize("url", [
+        "https://127.0.0.1:5000\\@rr1.googlevideo.com/videoplayback",
+        "https://user@rr1.googlevideo.com/videoplayback",
+        "https://rr1.googlevideo.com\t.evil.example/x",
+    ])
+    def test_blocks_urls_that_requests_would_send_elsewhere(self, url):
+        from app import _is_safe_stream_url
+
+        assert not _is_safe_stream_url(url)
+
+    @pytest.mark.parametrize("url", [
+        "https://127.0.0.1\\@www.youtube.com/watch?v=aaaaaaaaaaa",
+        "https://evil@www.youtube.com/watch?v=aaaaaaaaaaa",
+    ])
+    def test_youtube_url_check_refuses_ambiguous_hosts(self, url):
+        from utils import _validate_youtube_url
+
+        assert _validate_youtube_url(url) is None
 
     def test_allows_googlevideo(self):
         from app import _is_safe_stream_url
@@ -3630,6 +3654,11 @@ class TestJsonBodyValidation:
         resp = client.put("/api/download/queue/reorder", json=[1, 2])
         assert resp.status_code == 400
 
+    @pytest.mark.parametrize("queue", [[1, {"a": 1}], [1, [2]], ["1"], [True]])
+    def test_reorder_rejects_non_album_ids(self, client, queue):
+        resp = client.put("/api/download/queue/reorder", json={"queue": queue})
+        assert resp.status_code == 400
+
     def test_ytdlp_formats_non_string_url(self, client):
         resp = client.post("/api/ytdlp/formats", json={"url": 5})
         assert resp.status_code == 400
@@ -3911,6 +3940,7 @@ class TestExploreArtistImport:
                 started["started"] = True
 
         monkeypatch.setattr(app_module.threading, "Thread", FakeThread)
+        monkeypatch.setattr(explore_routes.explore, "artist", lambda cid: {"name": "Zo killeuh"})
         resp = client.post("/api/explore/import-artist", json={"id": "UCZCjpHpj2MJ2Z_txErorumg"})
         assert resp.status_code == 200, resp.get_json()
         assert started["started"] and started["target"] is explore_routes._run_artist_import
@@ -4106,6 +4136,7 @@ class TestExploreArtistImport:
 
         import requests
         monkeypatch.setattr(requests, "get", lambda *a, **k: FakeResp())
+        monkeypatch.setattr(requests, "head", lambda *a, **k: FakeResp())
         monkeypatch.setattr(youtube_import, "download_youtube_candidate", fake_dl)
         monkeypatch.setattr(youtube_import, "tag_audio_file", lambda path, info, album, cover: tagged.append((album["releaseDate"], cover)))
         monkeypatch.setattr(youtube_import, "send_notifications", lambda *a, **k: None)
@@ -4117,6 +4148,34 @@ class TestExploreArtistImport:
         assert ok is True
         assert tagged == [("2021-01-01", b"JPEGDATA")]
         assert (target / "01 - One.mp3").exists()
+
+    def test_playlist_download_never_requests_an_unsafe_thumbnail(self, monkeypatch, tmp_path):
+        import requests
+        import youtube_import
+        target = tmp_path / "downloads" / "A" / "B"
+        monkeypatch.setattr("utils.DOWNLOAD_DIR", str(tmp_path / "downloads"))
+        fetched = []
+
+        def fake_dl(candidate, output_path, **kw):
+            with open(output_path + ".mp3", "wb") as f:
+                f.write(b"AUDIO")
+            return {"success": True, "youtube_title": candidate["title"]}
+
+        def record(url, *a, **k):
+            fetched.append(url)
+            raise requests.ConnectionError("blocked")
+
+        monkeypatch.setattr(requests, "get", record)
+        monkeypatch.setattr(requests, "head", record)
+        monkeypatch.setattr(youtube_import, "download_youtube_candidate", fake_dl)
+        monkeypatch.setattr(youtube_import, "tag_audio_file", lambda *a: None)
+        monkeypatch.setattr(youtube_import, "send_notifications", lambda *a, **k: None)
+        monkeypatch.setattr(youtube_import, "set_permissions", lambda *a, **k: None)
+        youtube_import._execute_playlist_download(
+            "A", "B", [{"url": "https://www.youtube.com/watch?v=aaaaaaaaaaa", "title": "One"}],
+            str(target), {"audio_format": "mp3"}, "http://192.168.1.1/admin", "", "",
+        )
+        assert "http://192.168.1.1/admin" not in fetched
 
     def test_playlist_download_runs_extras_and_records_source_format(
         self, monkeypatch, tmp_path,
@@ -4570,6 +4629,9 @@ class TestThumbnailProxy:
             self.is_redirect = location is not None
             self.content = b"img"
 
+        def iter_content(self, chunk_size=1):
+            yield self.content
+
         def close(self):
             pass
 
@@ -4621,6 +4683,24 @@ class TestThumbnailProxy:
         assert fetched == [
             "https://yt3.ggpht.com/a", "https://yt3.googleusercontent.com/a",
         ]
+
+    def test_refuses_an_oversized_image(self, client, monkeypatch):
+        import app as app_module
+
+        big = self._Resp()
+        big.content = b"x" * (app_module._THUMBNAIL_MAX_BYTES + 1)
+        self._patch(monkeypatch, [big])
+        resp = client.get("/api/thumbnail?url=https://i.ytimg.com/vi/x/hq.jpg")
+        assert resp.status_code == 502
+
+    def test_backslash_host_trick_is_not_fetched(self, client, monkeypatch):
+        fetched = self._patch(monkeypatch, [self._Resp()])
+        resp = client.get(
+            "/api/thumbnail",
+            query_string={"url": "https://127.0.0.1:5000\\@i.ytimg.com/x.jpg"},
+        )
+        assert resp.status_code == 400
+        assert fetched == []
 
     def test_redirect_to_another_host_is_not_fetched(self, client, monkeypatch):
         fetched = self._patch(monkeypatch, [

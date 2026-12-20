@@ -173,6 +173,13 @@ def _reject_cross_site_writes():
 auth.init_app(app)
 
 
+@app.after_request
+def _security_headers(response):
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("Referrer-Policy", "same-origin")
+    return response
+
+
 def _is_album_id(value):
     return type(value) is int and value > 0
 
@@ -1568,8 +1575,10 @@ def api_pause_queue():
 @app.route("/api/download/queue/reorder", methods=["PUT"])
 def api_reorder_queue():
     new_order = _json_object().get("queue", [])
-    if not isinstance(new_order, list):
-        return jsonify({"success": False, "message": "queue must be a list"}), 400
+    if not isinstance(new_order, list) or not all(map(_is_album_id, new_order)):
+        return jsonify(
+            {"success": False, "message": "queue must be a list of album ids"}
+        ), 400
     models.reorder_queue(new_order)
     return jsonify({"success": True})
 
@@ -2159,6 +2168,19 @@ def _sanitize_stream_url(stream_url):
 
 
 _THUMBNAIL_MAX_REDIRECTS = 3
+_THUMBNAIL_MAX_BYTES = 8 * 1024 * 1024
+
+
+def _read_capped(resp, limit):
+    chunks = []
+    size = 0
+    for chunk in resp.iter_content(chunk_size=65536):
+        size += len(chunk)
+        if size > limit:
+            resp.close()
+            return None
+        chunks.append(chunk)
+    return b"".join(chunks)
 _THUMBNAIL_TYPES = frozenset({
     "image/jpeg", "image/png", "image/webp", "image/gif", "image/avif",
 })
@@ -2205,8 +2227,11 @@ def api_thumbnail_proxy():
                 resp.status_code, content_type[:40], url[:120],
             )
             return _text_error("Failed to fetch thumbnail", 502)
+        body = _read_capped(resp, _THUMBNAIL_MAX_BYTES)
+        if body is None:
+            return _text_error("Thumbnail too large", 502)
         return Response(
-            resp.content,
+            body,
             status=200,
             headers={
                 "Content-Type": content_type,

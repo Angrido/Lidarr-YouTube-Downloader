@@ -50,7 +50,7 @@ captured live. So:
   `best_thumbnail_url()` picks the largest ≤ 544 px and resizes
   googleusercontent `=wN-hN` / `=sN` URLs. The proxy only fetches
   `_is_safe_stream_url()` hosts (redirects too, followed by hand) and only
-  serves `image/*` with `nosniff`: googleusercontent also hosts user HTML
+  serves raster `image/*` up to 8 MB with `nosniff`: googleusercontent also hosts user HTML
   (Apps Script), which must never run on the app's origin.
 - **Raw fallback**: when a ytmusicapi parser raises, `raw_browse()` fetches
   the InnerTube page and `raw_sections()` reads carousel / shelf / grid

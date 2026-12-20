@@ -347,13 +347,29 @@ def host_is_allowed(host_header, allowed):
     return False
 
 
+_AMBIGUOUS_URL_CHARS = re.compile(r"[\\\s\x00-\x1f\x7f]")
+
+
+def url_hostname(url):
+    if not isinstance(url, str) or _AMBIGUOUS_URL_CHARS.search(url):
+        return ""
+    try:
+        parsed = urllib.parse.urlsplit(url)
+        hostname = parsed.hostname or ""
+    except ValueError:
+        return ""
+    if "@" in parsed.netloc:
+        return ""
+    return hostname.lower()
+
+
 def _is_safe_stream_url(stream_url):
     if not isinstance(stream_url, str) or not stream_url:
         return False
     parsed = urllib.parse.urlparse(stream_url)
     if parsed.scheme not in ("http", "https"):
         return False
-    hostname = parsed.hostname or ""
+    hostname = url_hostname(stream_url)
     safe_domains = (
         ".googlevideo.com",
         ".youtube.com",
@@ -373,7 +389,6 @@ def _validate_youtube_url(youtube_url):
         if not re.match(r"^[a-zA-Z0-9_-]{11}$", youtube_url):
             return None
         return f"https://www.youtube.com/watch?v={youtube_url}"  # nosemgrep
-    parsed = urllib.parse.urlparse(youtube_url)
     allowed_hosts = {
         "youtube.com",
         "www.youtube.com",
@@ -382,7 +397,7 @@ def _validate_youtube_url(youtube_url):
         "www.youtu.be",
         "music.youtube.com",
     }
-    if parsed.hostname not in allowed_hosts:
+    if url_hostname(youtube_url) not in allowed_hosts:
         return None
     return youtube_url
 
