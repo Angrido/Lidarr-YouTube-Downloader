@@ -2159,6 +2159,19 @@ def _sanitize_stream_url(stream_url):
 
 
 _THUMBNAIL_MAX_REDIRECTS = 3
+_THUMBNAIL_MAX_BYTES = 8 * 1024 * 1024
+
+
+def _read_capped(resp, limit):
+    chunks = []
+    size = 0
+    for chunk in resp.iter_content(chunk_size=65536):
+        size += len(chunk)
+        if size > limit:
+            resp.close()
+            return None
+        chunks.append(chunk)
+    return b"".join(chunks)
 _THUMBNAIL_TYPES = frozenset({
     "image/jpeg", "image/png", "image/webp", "image/gif", "image/avif",
 })
@@ -2205,8 +2218,11 @@ def api_thumbnail_proxy():
                 resp.status_code, content_type[:40], url[:120],
             )
             return _text_error("Failed to fetch thumbnail", 502)
+        body = _read_capped(resp, _THUMBNAIL_MAX_BYTES)
+        if body is None:
+            return _text_error("Thumbnail too large", 502)
         return Response(
-            resp.content,
+            body,
             status=200,
             headers={
                 "Content-Type": content_type,

@@ -9,6 +9,7 @@ import urllib.parse
 import requests
 
 from config import load_config
+from utils import url_hostname
 from version import USER_AGENT
 
 logger = logging.getLogger(__name__)
@@ -68,10 +69,7 @@ class ExternalPlaylistError(Exception):
 
 
 def _host(url):
-    try:
-        return (urllib.parse.urlparse(url).hostname or "").lower()
-    except ValueError:
-        return ""
+    return url_hostname(url)
 
 
 def is_cover_url(url):

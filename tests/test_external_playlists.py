@@ -56,6 +56,10 @@ class TestDetect:
     def test_short_link_detected(self):
         assert ep.is_external_url("https://link.deezer.com/s/30abc")
 
+    def test_short_link_host_trick_is_not_a_short_link(self):
+        assert not ep.is_external_url("https://127.0.0.1:8686\\@spotify.link/x")
+        assert not ep.is_cover_url("https://127.0.0.1\\@i.scdn.co/image/x")
+
     def test_cover_hosts(self):
         assert ep.is_cover_url("https://i.scdn.co/image/ab67616d0000b273")
         assert ep.is_cover_url("https://e-cdns-images.dzcdn.net/images/cover/x/1000x1000.jpg")

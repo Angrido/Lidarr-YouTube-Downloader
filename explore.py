@@ -8,6 +8,7 @@ from difflib import SequenceMatcher
 import library
 import models
 from config import load_config
+from utils import url_hostname
 from downloader import (
     _coverage_text,
     _fold,
@@ -224,8 +225,8 @@ def _thumb_size(t):
 def _allowed_image(url):
     if not isinstance(url, str) or not url.startswith("https://"):
         return False
-    host = urllib.parse.urlparse(url).hostname or ""
-    return any(host.endswith(h) or host == h.lstrip(".") for h in _THUMB_HOSTS)
+    host = url_hostname(url)
+    return bool(host) and any(host.endswith(h) or host == h.lstrip(".") for h in _THUMB_HOSTS)
 
 
 def best_thumbnail_url(thumbnails, max_size=THUMB_MAX):

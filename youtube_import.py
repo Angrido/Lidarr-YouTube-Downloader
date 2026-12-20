@@ -10,7 +10,6 @@ import re
 import shutil
 import threading
 import time
-import urllib.parse
 import uuid
 
 from flask import Blueprint, jsonify, redirect, render_template, request
@@ -52,6 +51,7 @@ from utils import (
     rate_limit_store,
     sanitize_filename,
     set_permissions,
+    url_hostname,
 )
 
 logger = logging.getLogger(__name__)
@@ -376,7 +376,6 @@ def _validate_youtube_url_for_playlist(url):
         if re.match(r"^PL[a-zA-Z0-9_-]+$", url):
             return True
         return False
-    parsed = urllib.parse.urlparse(url)
     allowed_hosts = {
         "youtube.com",
         "www.youtube.com",
@@ -385,7 +384,7 @@ def _validate_youtube_url_for_playlist(url):
         "www.youtu.be",
         "music.youtube.com",
     }
-    return parsed.hostname in allowed_hosts
+    return url_hostname(url) in allowed_hosts
 
 
 @bp.route("/api/youtube/playlist/download", methods=["POST"])

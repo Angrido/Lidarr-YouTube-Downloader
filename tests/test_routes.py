@@ -1715,6 +1715,25 @@ class TestYoutubeStreamValidation:
 class TestSafeStreamUrl:
     """Tests for _is_safe_stream_url CDN allowlist."""
 
+    @pytest.mark.parametrize("url", [
+        "https://127.0.0.1:5000\\@rr1.googlevideo.com/videoplayback",
+        "https://user@rr1.googlevideo.com/videoplayback",
+        "https://rr1.googlevideo.com\t.evil.example/x",
+    ])
+    def test_blocks_urls_that_requests_would_send_elsewhere(self, url):
+        from app import _is_safe_stream_url
+
+        assert not _is_safe_stream_url(url)
+
+    @pytest.mark.parametrize("url", [
+        "https://127.0.0.1\\@www.youtube.com/watch?v=aaaaaaaaaaa",
+        "https://evil@www.youtube.com/watch?v=aaaaaaaaaaa",
+    ])
+    def test_youtube_url_check_refuses_ambiguous_hosts(self, url):
+        from utils import _validate_youtube_url
+
+        assert _validate_youtube_url(url) is None
+
     def test_allows_googlevideo(self):
         from app import _is_safe_stream_url
 
@@ -4570,6 +4589,9 @@ class TestThumbnailProxy:
             self.is_redirect = location is not None
             self.content = b"img"
 
+        def iter_content(self, chunk_size=1):
+            yield self.content
+
         def close(self):
             pass
 
@@ -4621,6 +4643,24 @@ class TestThumbnailProxy:
         assert fetched == [
             "https://yt3.ggpht.com/a", "https://yt3.googleusercontent.com/a",
         ]
+
+    def test_refuses_an_oversized_image(self, client, monkeypatch):
+        import app as app_module
+
+        big = self._Resp()
+        big.content = b"x" * (app_module._THUMBNAIL_MAX_BYTES + 1)
+        self._patch(monkeypatch, [big])
+        resp = client.get("/api/thumbnail?url=https://i.ytimg.com/vi/x/hq.jpg")
+        assert resp.status_code == 502
+
+    def test_backslash_host_trick_is_not_fetched(self, client, monkeypatch):
+        fetched = self._patch(monkeypatch, [self._Resp()])
+        resp = client.get(
+            "/api/thumbnail",
+            query_string={"url": "https://127.0.0.1:5000\\@i.ytimg.com/x.jpg"},
+        )
+        assert resp.status_code == 400
+        assert fetched == []
 
     def test_redirect_to_another_host_is_not_fetched(self, client, monkeypatch):
         fetched = self._patch(monkeypatch, [
