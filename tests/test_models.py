@@ -487,6 +487,17 @@ def test_enqueue_duplicate_ignored():
     assert len(models.get_queue()) == 1
 
 
+def test_queue_fingerprint_sees_a_reorder_and_a_status_change():
+    for album_id in (1, 2, 3):
+        models.enqueue_album(album_id)
+    before = models.queue_fingerprint()
+    models.reorder_queue([3, 1, 2])
+    reordered = models.queue_fingerprint()
+    assert reordered != before
+    models.set_queue_status(3, models.QUEUE_STATUS_DOWNLOADING)
+    assert models.queue_fingerprint() != reordered
+
+
 def test_dequeue_album():
     models.enqueue_album(10)
     models.enqueue_album(20)

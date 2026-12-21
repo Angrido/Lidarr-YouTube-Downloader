@@ -1029,8 +1029,8 @@ def get_queued_entries():
 def queue_fingerprint():
     """Cheap summary of download_queue: changes whenever the queue's rows change."""
     row = db.get_db().execute(
-        "SELECT COUNT(*), COALESCE(SUM(position), 0), COALESCE(MAX(id), 0),"
-        " COALESCE(SUM(status = 'active'), 0), COALESCE(SUM(force), 0)"
+        "SELECT COUNT(*), COALESCE(SUM(position * id), 0), COALESCE(MAX(id), 0),"
+        " COALESCE(SUM(status = 'downloading'), 0), COALESCE(SUM(force), 0)"
         " FROM download_queue"
     ).fetchone()
     return tuple(row)
