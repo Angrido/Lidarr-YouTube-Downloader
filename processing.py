@@ -10,7 +10,6 @@ import contextvars
 import copy
 import logging
 import os
-import re
 import shutil
 import threading
 import time
@@ -60,6 +59,7 @@ from notifications import (
 )
 from utils import (
     BaseNotMountedError,
+    artist_folder_name,
     makedirs_safe,
     outside_download_window,
     relax_dir_permissions,
@@ -771,13 +771,7 @@ def process_album_download(
         # its artist.path) so chars like "/" survive as "+" instead of
         # being stripped — e.g. K/DA stays "K+DA" matching Lidarr and
         # avoids duplicate "KDA" folders.
-        lidarr_artist_path_field = album["artist"].get("path", "") or ""
-        lidarr_artist_folder = re.split(
-            r"[/\\]", lidarr_artist_path_field.rstrip("/\\")
-        )[-1]
-        sanitized_artist = sanitize_filename(
-            lidarr_artist_folder or artist_name
-        )
+        sanitized_artist = artist_folder_name(album["artist"])
         sanitized_album = sanitize_filename(album_title)
 
         artist_path = os.path.join(DOWNLOAD_DIR, sanitized_artist)

@@ -57,6 +57,14 @@ def sanitize_filename(name):
     return name
 
 
+def artist_folder_name(artist):
+    """Folder Lidarr uses for the artist (basename of its path), else the name."""
+    path = (artist.get("path") or "").rstrip("/\\")
+    return sanitize_filename(
+        re.split(r"[/\\]", path)[-1] or artist.get("artistName") or "Unknown"
+    )
+
+
 def format_bytes(size_bytes):
     """Format byte count as a human-readable string (B, KB, MB, GB, TB)."""
     if size_bytes <= 0:

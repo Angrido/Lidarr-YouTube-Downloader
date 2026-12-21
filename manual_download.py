@@ -7,6 +7,7 @@ download, tag, optionally fingerprint, record and notify through
 ``_manual_dl_core``.
 """
 
+import glob
 import logging
 import os
 import shutil
@@ -24,7 +25,12 @@ from lidarr import lidarr_request, tag_artist
 from metadata import apply_file_extras, create_xml_metadata, tag_audio_file
 from notifications import send_notifications
 import vpn
-from processing import download_process, inline_download, queue_lock
+from processing import (
+    _copy_whole_file,
+    download_process,
+    inline_download,
+    queue_lock,
+)
 from utils import (
     BaseNotMountedError,
     _cleanup_temp_files,
@@ -35,6 +41,7 @@ from utils import (
     _synthetic_album_data,
     _validate_target_path,
     _validate_youtube_url,
+    artist_folder_name,
     check_rate_limit,
     makedirs_safe,
     rate_limit_store,
@@ -215,16 +222,6 @@ def _get_album_cached(album_id):
     return album
 
 
-def _artist_folder_from_album(album_data):
-    """Match processing.py: use Lidarr's artist.path basename when available."""
-    artist_name = album_data.get("artist", {}).get("artistName", "") or "Unknown"
-    lidarr_artist_path_field = album_data.get("artist", {}).get("path", "") or ""
-    lidarr_artist_folder = os.path.basename(
-        lidarr_artist_path_field.rstrip("/\\")
-    )
-    return lidarr_artist_folder or sanitize_filename(artist_name)
-
-
 def _album_folder_from_album(album_data):
     album_title = album_data.get("title", "Unknown")
     release_year = str(album_data.get("releaseDate", ""))[:4]
@@ -239,7 +236,7 @@ def _build_album_paths(album_data, config):
     write_base = _resolve_write_base(config)
     if not write_base:
         return None, [], ""
-    artist_folder = _artist_folder_from_album(album_data)
+    artist_folder = artist_folder_name(album_data.get("artist") or {})
     album_folder = _album_folder_from_album(album_data)
     target_path = os.path.join(write_base, artist_folder, album_folder)
     makedirs_bases = _makedirs_bases_for(target_path, config)
@@ -422,6 +419,9 @@ def _execute_manual_dl_with_progress(
             track_state = download_process["tracks"][0]
             track_state["status"] = "failed"
             track_state["error_message"] = str(exc)
+            _log_manual_failure(
+                album_id, album_title, artist_name, track_title, track_num, str(exc),
+            )
             return
         _do_manual_dl(
             youtube_url=youtube_url,
@@ -447,6 +447,18 @@ def _execute_manual_dl_with_progress(
                 download_process["album_title"] = ""
                 download_process["artist_name"] = ""
                 download_process["cover_url"] = ""
+
+
+def _log_manual_failure(album_id, album_title, artist_name, track_title, track_num, reason):
+    models.add_log(
+        log_type="track_failure",
+        album_id=album_id,
+        album_title=album_title,
+        artist_name=artist_name,
+        details=f"Manual download failed: {reason}",
+        track_title=track_title,
+        track_number=track_num,
+    )
 
 
 def _do_manual_dl(
@@ -497,6 +509,7 @@ def _do_manual_dl(
     if not ok:
         track_state["status"] = "failed"
         track_state["error_message"] = message
+        _log_manual_failure(album_id, album_title, artist_name, track_title, track_num, message)
 
 
 def _execute_manual_dl(
@@ -646,6 +659,10 @@ def _manual_dl_core(
             album=album_title, duration=dl_result.get("duration_seconds", 0),
         )
         set_permissions(final_file)
+        if album_id > 0 and not _move_track_to_library(
+            final_file, lidarr_album_path, config,
+        ):
+            lidarr_album_path = ""
     except Exception as e:
         logger.error(
             "Post-download processing failed for '%s': %s",
@@ -677,6 +694,38 @@ def _manual_dl_core(
     _refresh_lidarr_artist(album_data, track_title)
 
     return True, f"Track '{track_title}' downloaded successfully", 200, fp_data
+
+
+def _move_track_to_library(final_file, library_folder, config):
+    """Move the track and its sidecars to the library folder, as an album run
+    does. False when they had to stay in the download folder."""
+    folder = os.path.dirname(final_file)
+    if not library_folder or (
+        os.path.realpath(library_folder) == os.path.realpath(folder)
+    ):
+        return True
+    stem = glob.escape(os.path.splitext(final_file)[0])
+    files = glob.glob(f"{stem}.*")
+    try:
+        makedirs_safe(library_folder, _makedirs_bases_for(library_folder, config))
+        for path in files:
+            target = os.path.join(library_folder, os.path.basename(path))
+            _copy_whole_file(path, target)
+            set_permissions(target)
+        for path in files:
+            os.remove(path)
+    except OSError as e:
+        logger.error(
+            "Could not move '%s' to %s: %s. It stays in %s",
+            os.path.basename(final_file), library_folder, e, folder,
+        )
+        return False
+    try:
+        os.rmdir(folder)
+        os.rmdir(os.path.dirname(folder))
+    except OSError:
+        pass
+    return True
 
 
 def _record_manual_download(

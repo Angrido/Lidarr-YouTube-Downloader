@@ -2737,6 +2737,82 @@ def test_manual_download_runs_extras_and_records_source_format(
     assert ok and ok[0]["source_format"] == "140 · m4a · 128 kbps"
 
 
+@pytest.fixture()
+def manual_album(monkeypatch, tmp_path):
+    import manual_download
+
+    downloads, music = tmp_path / "downloads", tmp_path / "music"
+    downloads.mkdir(exist_ok=True)
+    music.mkdir()
+    monkeypatch.setattr("utils.DOWNLOAD_DIR", str(downloads))
+    config = {"audio_format": "mp3", "xml_metadata_enabled": True, "lidarr_path": str(music)}
+    album = {
+        "title": "Album", "releaseDate": "2024-01-01",
+        "artist": {"artistName": "Artist", "id": 0, "path": "/music/Artist"},
+    }
+
+    def fake_dl(candidate, output_path, **kw):
+        with open(output_path + ".mp3", "wb") as f:
+            f.write(b"AUDIO")
+        return {"success": True, "youtube_title": "Video"}
+
+    monkeypatch.setattr(manual_download, "download_youtube_candidate", fake_dl)
+    monkeypatch.setattr(manual_download, "tag_audio_file", lambda *a, **k: None)
+    monkeypatch.setattr(manual_download, "apply_file_extras", lambda *a, **k: None)
+    monkeypatch.setattr(manual_download, "lidarr_request", lambda *a, **k: [])
+    monkeypatch.setattr(manual_download, "send_notifications", lambda *a, **k: None)
+
+    def run():
+        target, bases, library = manual_download._build_album_paths(album, config)
+        manual_download._execute_manual_dl_with_progress(
+            youtube_url="https://www.youtube.com/watch?v=abcdefghijk",
+            track_title="Song", track_num=1, target_path=target,
+            album_data=album, album_id=5, album_title="Album", artist_name="Artist",
+            config=config, album_path=target, lidarr_album_path=library,
+            cover_url="", makedirs_bases=bases,
+        )
+        return downloads, music / "Artist" / "Album (2024)"
+
+    return run
+
+
+def test_manual_track_lands_in_the_library(manual_album):
+    import models
+
+    downloads, library = manual_album()
+    assert sorted(os.listdir(library)) == ["01 - Song.mp3", "01 - Song.xml"]
+    assert os.listdir(downloads) == []
+    assert models.get_track_downloads_for_album(5)[0]["lidarr_album_path"] == str(library)
+
+
+def test_manual_track_stays_when_the_library_copy_fails(manual_album, monkeypatch):
+    import manual_download
+    import models
+
+    def full(src, dst):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(manual_download, "_copy_whole_file", full)
+    downloads, library = manual_album()
+    row = models.get_track_downloads_for_album(5)[0]
+    assert row["lidarr_album_path"] == ""
+    assert os.path.exists(os.path.join(row["album_path"], "01 - Song.mp3"))
+
+
+def test_a_failed_manual_track_is_logged(manual_album, monkeypatch):
+    import manual_download
+    import models
+
+    monkeypatch.setattr(
+        manual_download, "download_youtube_candidate",
+        lambda *a, **k: {"success": False, "error_message": "Video unavailable"},
+    )
+    manual_album()
+    entry = models.get_logs(log_type="track_failure")["items"][0]
+    assert entry["track_title"] == "Song"
+    assert "Video unavailable" in entry["details"]
+
+
 def test_manual_download_multi_playlist_isolation(
     client, monkeypatch, tmp_path,
 ):

@@ -4,6 +4,7 @@ import os
 import pytest
 
 import manual_download
+import utils
 
 
 @pytest.fixture
@@ -57,3 +58,14 @@ def test_makedirs_bases_matches_target_not_only_download_dir(dual_paths):
     bases = manual_download._makedirs_bases_for(target, config)
     assert str(download_dir) not in bases
     assert str(lidarr_dir) in bases
+
+
+@pytest.mark.parametrize("artist, folder", [
+    ({"artistName": "A", "path": "D:\\Music\\K+DA\\"}, "K+DA"),
+    ({"artistName": "A", "path": "/music/K+DA"}, "K+DA"),
+    ({"artistName": "K/DA", "path": ""}, "KDA"),
+    ({"artistName": "A", "path": "/music/.."}, "untitled"),
+    ({}, "Unknown"),
+])
+def test_artist_folder_matches_lidarr_on_every_platform(artist, folder):
+    assert utils.artist_folder_name(artist) == folder
