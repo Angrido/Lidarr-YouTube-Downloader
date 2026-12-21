@@ -30,8 +30,8 @@ services:
       # Set YT_POT_PROVIDER_URL="" to disable (and drop the sidecar).
       - YT_POT_PROVIDER_URL=${YT_POT_PROVIDER_URL:-http://bgutil-provider:4416}
     # Published on the whole LAN: Lidarr on another host reaches the
-    # download-client bridge and phones open the app. There is no login, so
-    # keep the port off the internet (no router port-forward).
+    # download-client bridge and phones open the app. The app asks for a
+    # login, but still keep the port off the internet (no router port-forward).
     ports:
       - "${WEBUI_PORT:?err}:5000"
     depends_on:
