@@ -63,6 +63,9 @@
             color: inherit;
             text-align: left;
         }
+        @media (max-width: 720px), (pointer: coarse) {
+            .row-toggle { min-height: 44px; }
+        }
         .row-toggle .ui-list-title,
         .row-toggle .ui-list-sub { display: block; }
         .row-chevron { flex: none; color: var(--text-3); transition: transform var(--dur) var(--ease); }
@@ -452,6 +455,7 @@
         }
 
         function formatClock(seconds) {
+            seconds = Math.round(seconds);
             return Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
         }
 
@@ -1030,7 +1034,7 @@
             }
             var canSkip = activeIndex !== null && SKIPPABLE_TRACK_STATUSES.indexOf(tracks[activeIndex].status) !== -1;
             if (v.skipBtn.getAttribute('aria-busy') !== 'true') v.skipBtn.disabled = !canSkip;
-            v.skipBtn.setAttribute('aria-label', canSkip ? 'Skip current track: ' + (tracks[activeIndex].track_title || '') : 'Skip track');
+            v.skipBtn.setAttribute('aria-label', canSkip ? 'Skip track: ' + (tracks[activeIndex].track_title || '') : 'Skip track');
         }
 
         // The stream sends the queue only when it changed; keep the last one
@@ -1490,7 +1494,7 @@
 
                 var byTrack = {};
                 for (var i = 0; i < tracks.length; i++) {
-                    var key = tracks[i].track_title;
+                    var key = tracks[i].track_number + '||' + tracks[i].track_title;
                     if (!byTrack[key]) byTrack[key] = [];
                     byTrack[key].push(tracks[i]);
                 }
@@ -2035,6 +2039,9 @@
         function renderQueueEta(data) {
             var box = document.getElementById('queueEta');
             var d = window.QueueEta ? QueueEta.describe(data) : null;
+            var paused = !!(data && data.held && data.held.paused);
+            var pauseBtn = document.getElementById('pauseQueueBtn');
+            if (data && pauseBtn.getAttribute('aria-busy') !== 'true' && String(paused) !== pauseBtn.getAttribute('aria-pressed')) renderQueuePaused(paused);
             box.hidden = !d;
             if (!d) return;
             box.className = 'ui-callout ui-callout-' + d.tone;
