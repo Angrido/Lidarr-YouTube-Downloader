@@ -4130,8 +4130,10 @@ class TestExploreArtistImport:
 
         class FakeResp:
             status_code = 200
+            is_redirect = False
+            headers = {"Content-Type": "image/jpeg"}
 
-            def iter_content(self, n):
+            def iter_content(self, chunk_size):
                 return [b"JPEGDATA"]
 
         import requests
@@ -4176,6 +4178,57 @@ class TestExploreArtistImport:
             str(target), {"audio_format": "mp3"}, "http://192.168.1.1/admin", "", "",
         )
         assert "http://192.168.1.1/admin" not in fetched
+
+    def _run_with_cover(self, monkeypatch, tmp_path, responses):
+        import requests
+        import youtube_import
+        target = tmp_path / "downloads" / "A" / "B"
+        monkeypatch.setattr("utils.DOWNLOAD_DIR", str(tmp_path / "downloads"))
+        fetched, notified = [], []
+
+        def fake_get(url, **kwargs):
+            fetched.append(url)
+            return responses.pop(0)
+
+        def fake_dl(candidate, output_path, **kw):
+            with open(output_path + ".mp3", "wb") as f:
+                f.write(b"AUDIO")
+            return {"success": True, "youtube_title": candidate["title"]}
+
+        monkeypatch.setattr(requests, "get", fake_get)
+        monkeypatch.setattr(youtube_import, "download_youtube_candidate", fake_dl)
+        monkeypatch.setattr(youtube_import, "tag_audio_file", lambda *a: None)
+        monkeypatch.setattr(youtube_import, "send_notifications", lambda *a, **k: notified.append(k))
+        monkeypatch.setattr(youtube_import, "set_permissions", lambda *a, **k: None)
+        youtube_import._execute_playlist_download(
+            "A", "B", [{"url": "https://www.youtube.com/watch?v=aaaaaaaaaaa", "title": "One"}],
+            str(target), {"audio_format": "mp3"}, "https://i.ytimg.com/vi/x/hq.jpg", "", "",
+        )
+        return target, fetched, notified[0]
+
+    def test_playlist_cover_redirect_to_a_private_host_is_not_followed(self, monkeypatch, tmp_path):
+        target, fetched, sent = self._run_with_cover(monkeypatch, tmp_path, [
+            TestThumbnailProxy._Resp(status=302, location="http://192.168.1.1/admin"),
+        ])
+        assert fetched == ["https://i.ytimg.com/vi/x/hq.jpg"]
+        assert not (target / "cover.jpg").exists()
+        assert sent["photo_url"] is None
+
+    def test_playlist_cover_must_be_an_image_within_the_size_cap(self, monkeypatch, tmp_path):
+        import utils
+
+        big = TestThumbnailProxy._Resp()
+        big.content = b"x" * (utils.IMAGE_MAX_BYTES + 1)
+        for resp in (big, TestThumbnailProxy._Resp(content_type="text/html")):
+            target, _, sent = self._run_with_cover(monkeypatch, tmp_path, [resp])
+            assert not (target / "cover.jpg").exists()
+            assert "thumbnail" not in sent["embed_data"]
+
+    def test_playlist_notification_thumbnail_is_a_plain_url(self, monkeypatch, tmp_path):
+        target, _, sent = self._run_with_cover(monkeypatch, tmp_path, [TestThumbnailProxy._Resp()])
+        assert (target / "cover.jpg").read_bytes() == b"img"
+        assert sent["embed_data"]["thumbnail"] == "https://i.ytimg.com/vi/x/hq.jpg"
+        assert sent["photo_url"] == "https://i.ytimg.com/vi/x/hq.jpg"
 
     def test_playlist_download_runs_extras_and_records_source_format(
         self, monkeypatch, tmp_path,
@@ -4685,10 +4738,10 @@ class TestThumbnailProxy:
         ]
 
     def test_refuses_an_oversized_image(self, client, monkeypatch):
-        import app as app_module
+        import utils
 
         big = self._Resp()
-        big.content = b"x" * (app_module._THUMBNAIL_MAX_BYTES + 1)
+        big.content = b"x" * (utils.IMAGE_MAX_BYTES + 1)
         self._patch(monkeypatch, [big])
         resp = client.get("/api/thumbnail?url=https://i.ytimg.com/vi/x/hq.jpg")
         assert resp.status_code == 502

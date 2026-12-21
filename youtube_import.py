@@ -47,6 +47,7 @@ from utils import (
     _validate_youtube_url,
     _YtdlpSilentLogger,
     check_rate_limit,
+    fetch_image,
     makedirs_safe,
     rate_limit_store,
     sanitize_filename,
@@ -747,37 +748,12 @@ def _execute_playlist_download(
 
         if _is_cover_source(thumbnail_url):
             try:
-                import requests as req_lib
-                resp = req_lib.get(
-                    thumbnail_url,
-                    timeout=15,
-                    stream=True,
-                    headers={
-                        "User-Agent": (
-                            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-                            "AppleWebKit/537.36 (KHTML, like Gecko) "
-                            "Chrome/120.0.0.0 Safari/537.36"
-                        ),
-                        "Referer": "https://music.youtube.com/",
-                    },
-                )
-                if resp.status_code == 200:
-                    cover_path = os.path.join(target_path, "cover.jpg")
-                    with open(cover_path, "wb") as cf:
-                        for chunk in resp.iter_content(8192):
-                            cf.write(chunk)
-                    set_permissions(cover_path)
-                    logger.info("Cover art saved: %s", cover_path)
-                    try:
-                        with open(cover_path, "rb") as cf:
-                            cover_bytes = cf.read() or None
-                    except OSError:
-                        cover_bytes = None
-                else:
-                    logger.warning(
-                        "Cover art fetch returned HTTP %d for %s",
-                        resp.status_code, thumbnail_url[:120],
-                    )
+                cover_bytes, _ = fetch_image(thumbnail_url, _is_cover_source, timeout=15)
+                cover_path = os.path.join(target_path, "cover.jpg")
+                with open(cover_path, "wb") as cf:
+                    cf.write(cover_bytes)
+                set_permissions(cover_path)
+                logger.info("Cover art saved: %s", cover_path)
             except Exception as cover_err:
                 logger.warning("Failed to download cover art: %s", cover_err)
         elif thumbnail_url:
@@ -1034,23 +1010,7 @@ def _execute_playlist_download(
                 f"*Artist:* {_md2e(display_artist)}\n"
                 f"Downloaded: {success_count}/{len(entries)} tracks"
             )
-            verified_thumb = ""
-            if _is_cover_source(thumbnail_url):
-                try:
-                    import requests as req_check
-                    head = req_check.head(
-                        thumbnail_url, timeout=5, allow_redirects=True,
-                        headers={"Referer": "https://music.youtube.com/"},
-                    )
-                    if head.status_code == 200:
-                        verified_thumb = thumbnail_url
-                    else:
-                        logger.info(
-                            "Skipping notification thumbnail (HTTP %d): %s",
-                            head.status_code, thumbnail_url[:120],
-                        )
-                except Exception as head_err:
-                    logger.debug("Thumbnail HEAD check failed: %s", head_err)
+            verified_thumb = thumbnail_url if cover_bytes else ""
             embed = {
                 "title": notif_title,
                 "color": notif_color,
@@ -1066,7 +1026,7 @@ def _execute_playlist_download(
                 ],
             }
             if verified_thumb:
-                embed["thumbnail"] = {"url": verified_thumb}
+                embed["thumbnail"] = verified_thumb
             send_notifications(
                 plain,
                 log_type=notif_log_type,

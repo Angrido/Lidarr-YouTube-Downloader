@@ -77,6 +77,7 @@ import manual_download
 import queue_eta
 from utils import (
     DOWNLOAD_DIR,
+    ImageFetchError,
     InvalidRequestBody,
     _is_safe_stream_url,
     _json_object,
@@ -85,6 +86,7 @@ from utils import (
     _validate_youtube_url,
     _YtdlpSilentLogger,
     check_rate_limit,
+    fetch_image,
     format_bytes,
     host_is_allowed,
     parse_allowed_hosts,
@@ -2168,82 +2170,32 @@ def _sanitize_stream_url(stream_url):
     )
 
 
-_THUMBNAIL_MAX_REDIRECTS = 3
-_THUMBNAIL_MAX_BYTES = 8 * 1024 * 1024
-
-
-def _read_capped(resp, limit):
-    chunks = []
-    size = 0
-    for chunk in resp.iter_content(chunk_size=65536):
-        size += len(chunk)
-        if size > limit:
-            resp.close()
-            return None
-        chunks.append(chunk)
-    return b"".join(chunks)
-_THUMBNAIL_TYPES = frozenset({
-    "image/jpeg", "image/png", "image/webp", "image/gif", "image/avif",
-})
-
-
 @app.route("/api/thumbnail")
 def api_thumbnail_proxy():
     """Proxy a thumbnail image through the server to avoid CORS/hotlink issues."""
-    import requests as http_requests
-
     url = request.args.get("url", "").strip()
     if not url:
         return _text_error("Missing url", 400)
-    if not _is_safe_stream_url(url):
-        return _text_error("Invalid thumbnail URL", 400)
     try:
-        for _ in range(_THUMBNAIL_MAX_REDIRECTS + 1):
-            resp = http_requests.get(
-                url,
-                timeout=10,
-                stream=True,
-                allow_redirects=False,
-                headers={
-                    "User-Agent": (
-                        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-                        "AppleWebKit/537.36 (KHTML, like Gecko) "
-                        "Chrome/120.0.0.0 Safari/537.36"
-                    ),
-                    "Referer": "https://music.youtube.com/",
-                    "Accept": "image/webp,image/apng,image/*,*/*;q=0.8",
-                },
-            )
-            if not resp.is_redirect:
-                break
-            url = urllib.parse.urljoin(url, resp.headers.get("Location", ""))
-            resp.close()
-            if not _is_safe_stream_url(url):
-                return _text_error("Invalid thumbnail URL", 400)
-        content_type = resp.headers.get("Content-Type", "image/jpeg")
-        mime = content_type.split(";")[0].strip().lower()
-        if resp.status_code != 200 or mime not in _THUMBNAIL_TYPES:
-            logger.debug(
-                "Thumbnail proxy upstream %d (%s) for %s",
-                resp.status_code, content_type[:40], url[:120],
-            )
-            return _text_error("Failed to fetch thumbnail", 502)
-        body = _read_capped(resp, _THUMBNAIL_MAX_BYTES)
-        if body is None:
-            return _text_error("Thumbnail too large", 502)
-        return Response(
-            body,
-            status=200,
-            headers={
-                "Content-Type": content_type,
-                "Cache-Control": "public, max-age=86400",
-                "X-Content-Type-Options": "nosniff",
-                "Content-Security-Policy": "default-src 'none'; sandbox",
-            },
+        body, mime = fetch_image(url, _is_safe_stream_url)
+    except ImageFetchError as e:
+        logger.debug("Thumbnail proxy refused %s: %s", url[:120], e)
+        return _text_error(
+            "Invalid thumbnail URL" if e.status == 400 else "Failed to fetch thumbnail",
+            e.status,
         )
     except Exception as e:
         logger.debug("Thumbnail proxy failed: %s", e)
         return _text_error("Thumbnail unavailable", 502)
+    return Response(
+        body,
+        headers={
+            "Content-Type": mime,
+            "Cache-Control": "public, max-age=86400",
+            "X-Content-Type-Options": "nosniff",
+            "Content-Security-Policy": "default-src 'none'; sandbox",
+        },
+    )
 
 
 def _get_ytdlp_pypi_version():

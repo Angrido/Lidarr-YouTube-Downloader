@@ -66,6 +66,8 @@ class TestDetect:
         assert ep.is_cover_url("https://is1-ssl.mzstatic.com/image/thumb/a/600x600bb.jpg")
         assert not ep.is_cover_url("http://i.scdn.co/image/x")
         assert not ep.is_cover_url("https://evil.example/scdn.co.jpg")
+        assert ep.is_cover_url("https://coverartarchive.org/release/x/front")
+        assert not ep.is_cover_url("https://evilcoverartarchive.org/release/x/front")
 
 
 class TestSpotifyEmbed:

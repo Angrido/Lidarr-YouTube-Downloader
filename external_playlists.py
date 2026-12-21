@@ -46,7 +46,7 @@ _SHORT_LINK_HOSTS = frozenset({
 })
 _COVER_HOST_SUFFIXES = (
     ".scdn.co", ".spotifycdn.com", ".dzcdn.net", ".mzstatic.com",
-    "coverartarchive.org", ".archive.org",
+    ".coverartarchive.org", ".archive.org",
 )
 _NEXT_DATA_RE = re.compile(
     r'<script[^>]+id="__NEXT_DATA__"[^>]*>(.*?)</script>', re.S,
