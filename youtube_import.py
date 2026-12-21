@@ -945,7 +945,7 @@ def _execute_playlist_download(
 
             _record_playlist_track(
                 album_id=playlist_album_id,
-                album_title=album_title, artist_name=artist_name,
+                album_title=display_album, artist_name=display_artist,
                 track_title=track_title, track_num=track_num,
                 youtube_url=youtube_url, youtube_title=youtube_title,
                 target_path=target_path, track_artist=track_artist, success=True,
@@ -989,6 +989,10 @@ def _execute_playlist_download(
                 notif_log_type = "download_success"
                 notif_title = "YouTube Import Complete"
                 notif_color = 0x10B981
+            elif download_process.get("stop"):
+                notif_log_type = "partial_success"
+                notif_title = "YouTube Import Stopped"
+                notif_color = 0x95A5A6
             elif success_count > 0:
                 notif_log_type = "partial_success"
                 notif_title = "YouTube Import Partial"

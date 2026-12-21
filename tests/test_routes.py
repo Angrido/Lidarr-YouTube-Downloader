@@ -4382,6 +4382,27 @@ class TestPlaylistImportWithoutAlbumTitle:
             str(tmp_path / "Motivation No Excuses"), {"audio_format": "mp3"},
         )
         assert seen == [("Motivation No Excuses", "Motivation No Excuses")]
+        import models
+        row = models.get_track_downloads_for_album(-1)[0]
+        assert (row["album_title"], row["artist_name"]) == ("Motivation No Excuses", "Motivation No Excuses")
+
+    def test_a_stopped_import_is_not_reported_as_failed(self, monkeypatch, tmp_path):
+        import youtube_import
+        sent = []
+
+        def stop(*a, **k):
+            youtube_import.download_process["stop"] = True
+            return {"success": False, "skipped": True}
+
+        monkeypatch.setattr("utils.DOWNLOAD_DIR", str(tmp_path))
+        monkeypatch.setattr(youtube_import, "download_youtube_candidate", stop)
+        monkeypatch.setattr(youtube_import, "send_notifications", lambda text, **k: sent.append((text, k["log_type"])))
+        youtube_import._execute_playlist_download(
+            "A", "B", [{"url": "https://www.youtube.com/watch?v=aaaaaaaaaaa", "title": "One"}] * 2,
+            str(tmp_path / "A" / "B"), {"audio_format": "mp3"},
+        )
+        assert sent[0][0].startswith("YouTube Import Stopped")
+        assert sent[0][1] == "partial_success"
 
 
 class TestImportArtistImage:
