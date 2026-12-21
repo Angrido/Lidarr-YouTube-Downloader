@@ -403,6 +403,31 @@ class TestGetCoverArtArchiveArtwork:
         assert metadata.get_cover_art_archive_artwork("X", "Y") is None
 
     @patch("metadata.requests.get")
+    def test_an_html_answer_is_not_a_cover(self, mock_get):
+        mock_get.side_effect = [
+            MagicMock(status_code=200, json=lambda: {
+                "releases": [{"id": "abc", "artist-credit": [{"name": "X"}]}],
+            }),
+            MagicMock(
+                status_code=200, content=b"<html>maintenance</html>",
+                headers={"Content-Type": "text/html"},
+            ),
+        ]
+        assert metadata.get_cover_art_archive_artwork("X", "Y") is None
+
+    @patch("metadata.requests.get")
+    def test_quotes_in_a_name_do_not_break_the_searches(self, mock_get):
+        mock_get.return_value = MagicMock(
+            status_code=200, json=lambda: {"releases": [], "data": []},
+        )
+        artist, album = '"Weird Al" Yankovic', 'Say \\ "Hi"'
+        metadata.get_cover_art_archive_artwork(artist, album)
+        metadata.get_deezer_artwork(artist, album)
+        sent = [c.kwargs["params"] for c in mock_get.call_args_list[:2]]
+        assert sent[0]["query"] == 'artist:"Weird Al  Yankovic" AND release:"Say    Hi"'
+        assert sent[1]["q"] == 'artist:"Weird Al  Yankovic" album:"Say    Hi"'
+
+    @patch("metadata.requests.get")
     def test_sends_user_agent_to_musicbrainz(self, mock_get):
         # MusicBrainz mandates a User-Agent header.
         mock_get.return_value = MagicMock(json=lambda: {"releases": []})
@@ -474,6 +499,10 @@ class TestTagMp3:
         apic_frames = audio.tags.getall("APIC")
         assert len(apic_frames) == 1
         assert apic_frames[0].data == b"fake_cover"
+        assert apic_frames[0].mime == "image/jpeg"
+
+        metadata.tag_mp3(str(mp3_path), track_info, album_info, metadata._PNG_MAGIC + b"x")
+        assert MP3(str(mp3_path)).tags.getall("APIC")[0].mime == "image/png"
 
     def test_returns_false_on_invalid_file(self, tmp_path):
         bad_file = tmp_path / "not_mp3.txt"
