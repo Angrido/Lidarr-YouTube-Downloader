@@ -3092,6 +3092,21 @@ class TestPostprocessFailureReason:
         assert len(self.notified) == 1
         assert self.notified[0]["log_type"] == "album_error"
 
+    def test_failures_are_recorded_when_config_is_on_the_full_disk(
+        self, tmp_path, monkeypatch,
+    ):
+        import processing
+
+        def full(mutate):
+            raise OSError(28, "No space left on device")
+
+        monkeypatch.setattr(processing, "update_config", full)
+        failed = self._fail_with(
+            tmp_path, monkeypatch,
+            "ERROR: [Errno 28] No space left on device", n_tracks=2,
+        )
+        assert [f["reason"].startswith(models.DISK_FULL_PREFIX) for f in failed] == [True, True]
+
     def test_ordinary_failure_leaves_the_queue_running(
         self, tmp_path, monkeypatch,
     ):

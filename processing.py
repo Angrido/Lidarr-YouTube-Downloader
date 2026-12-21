@@ -21,7 +21,8 @@ import logutil
 import models
 import vpn
 from config import (
-    load_config, retry_cooldown_seconds, update_config, MIN_MATCH_SCORE_DEFAULT,
+    ConfigFileError, load_config, retry_cooldown_seconds, update_config,
+    MIN_MATCH_SCORE_DEFAULT,
 )
 from models import CandidateOutcome
 from downloader import (
@@ -237,7 +238,11 @@ def _pause_queue_for_full_disk(album_ctx):
             cfg["queue_paused"] = True
             paused_now.append(True)
 
-    update_config(_pause)
+    try:
+        update_config(_pause)
+    except (OSError, ConfigFileError) as e:
+        logger.error("   Download disk is full and the queue could not be paused: %s", e)
+        return
     if not paused_now:
         return
     logger.warning(
