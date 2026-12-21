@@ -1,6 +1,7 @@
 {% if AUTH_USER %}
 <div class="app-user" data-user-menu>
-    <button type="button" class="app-user-btn" aria-expanded="false" aria-controls="{{ menu_id }}" aria-label="Account menu, signed in as {{ AUTH_USER }}" title="Signed in as {{ AUTH_USER }}">
+    <button type="button" class="app-user-btn" aria-expanded="false" aria-controls="{{ menu_id }}" title="Signed in as {{ AUTH_USER }}">
+        <span class="sr-only">Account menu, signed in as {{ AUTH_USER }}</span>
         <span class="app-user-avatar" aria-hidden="true">{{ AUTH_USER[:1]|upper }}</span>
         <span class="app-user-name" aria-hidden="true">{{ AUTH_USER }}</span>
         <svg class="ico app-user-chevron" aria-hidden="true"><use href="/static/icons.svg#i-chevron-up"></use></svg>
