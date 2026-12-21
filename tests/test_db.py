@@ -880,6 +880,16 @@ def test_lock_holders_names_a_thread_idle_in_a_transaction(temp_db):
     assert db.lock_holders(min_age=0) == []
 
 
+def test_a_with_block_leaves_no_lock_holder(temp_db):
+    import db
+
+    init_db()
+    conn = db.get_db()
+    with conn:
+        conn.execute("INSERT INTO download_queue (album_id, position) VALUES (1, 1)")
+    assert id(conn) not in db._open_writes
+
+
 def test_lock_holders_ignores_the_asking_thread_and_young_transactions(temp_db):
     import threading
 
