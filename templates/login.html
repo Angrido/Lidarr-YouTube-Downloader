@@ -115,23 +115,31 @@
             var errorBox = document.getElementById('loginError');
             var nextUrl = {{ next_url|tojson }};
             var firstRun = {{ first_run|tojson }};
+            function fail(message, field) {
+                errorBox.textContent = message;
+                errorBox.hidden = false;
+                if (!field) return;
+                field.setAttribute('aria-invalid', 'true');
+                field.focus();
+                field.select();
+            }
+            form.addEventListener('input', function (e) {
+                e.target.removeAttribute('aria-invalid');
+            });
             form.addEventListener('submit', function (e) {
                 e.preventDefault();
                 var username = document.getElementById('username').value.trim();
                 var password = document.getElementById('password').value;
                 if (!username || !password) {
-                    errorBox.textContent = 'Enter your username and password.';
-                    errorBox.hidden = false;
+                    fail('Enter your username and password.', document.getElementById(username ? 'password' : 'username'));
                     return;
                 }
                 if (firstRun && password.length < 8) {
-                    errorBox.textContent = 'The password needs at least 8 characters.';
-                    errorBox.hidden = false;
+                    fail('The password needs at least 8 characters.', document.getElementById('password'));
                     return;
                 }
                 if (firstRun && password !== document.getElementById('passwordConfirm').value) {
-                    errorBox.textContent = 'The passwords do not match.';
-                    errorBox.hidden = false;
+                    fail('The passwords do not match.', document.getElementById('passwordConfirm'));
                     return;
                 }
                 errorBox.hidden = true;
@@ -143,8 +151,7 @@
                         }).then(function () {
                             window.location.replace(nextUrl || '/');
                         }, function (err) {
-                            errorBox.textContent = err.message || 'Could not create the login.';
-                            errorBox.hidden = false;
+                            fail(err.message || 'Could not create the login.');
                         });
                     }, 'Creating…');
                     return;
@@ -161,9 +168,7 @@
                     }).then(function (data) {
                         window.location.replace((data && data.next) || '/');
                     }, function (err) {
-                        errorBox.textContent = err.message || 'Sign in failed.';
-                        errorBox.hidden = false;
-                        document.getElementById('password').select();
+                        fail(err.message || 'Sign in failed.', document.getElementById('password'));
                     });
                 }, 'Signing in…');
             });
