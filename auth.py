@@ -17,7 +17,7 @@ from flask import (
 from flask.sessions import SecureCookieSessionInterface
 from werkzeug.security import check_password_hash, generate_password_hash
 
-from config import CONFIG_FILE, load_config, update_config
+from config import CONFIG_ERROR_MESSAGE, CONFIG_FILE, load_config, update_config
 from utils import _json_object, _str_field, check_rate_limit, rate_limit_store
 
 logger = logging.getLogger(__name__)
@@ -93,6 +93,7 @@ def auth_settings(cfg=None):
         "username": cfg.get("auth_username") or "",
         "from_env": False,
         "required": login_required(),
+        "config_error": bool(cfg.get("config_error")),
     }
 
 
@@ -227,6 +228,9 @@ def login_page():
         "login.html",
         next_url=_safe_next(request.args.get("next", "")),
         first_run=not settings["enabled"],
+        config_error=(
+            CONFIG_ERROR_MESSAGE if settings.get("config_error") else ""
+        ),
     )
 
 
@@ -244,6 +248,8 @@ def api_login():
     password = _str_field(data, "password") or ""
     settings = auth_settings()
     if not settings["enabled"]:
+        if settings["required"] and settings["config_error"]:
+            return jsonify({"success": False, "message": CONFIG_ERROR_MESSAGE}), 503
         return jsonify({"success": True, "next": "/"})
     if not _password_ok(username, password):
         logger.warning("Failed login for %r from %s", username[:64], client_ip)

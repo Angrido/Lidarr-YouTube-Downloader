@@ -39,6 +39,7 @@ from config import (
     AUTH_CONFIG_KEYS,
     SECRET_CONFIG_KEYS,
     SECRET_MASK,
+    ConfigFileError,
     coerce_config_value,
     load_config,
     update_config,
@@ -117,6 +118,19 @@ app.register_blueprint(youtube_import.bp)
 app.register_blueprint(explore_routes.bp)
 app.register_blueprint(manual_download.bp)
 app.register_blueprint(vpn.bp)
+
+
+@app.errorhandler(ConfigFileError)
+def _config_file_error(exc):
+    message = str(exc)
+    return jsonify({"success": False, "message": message, "error": message}), 503
+
+
+@app.errorhandler(OverflowError)
+def _number_out_of_range(exc):
+    logger.warning("Refused %s: %s", request.path, exc)
+    message = "A number in the request is out of range"
+    return jsonify({"success": False, "message": message, "error": message}), 400
 
 
 @app.errorhandler(InvalidRequestBody)

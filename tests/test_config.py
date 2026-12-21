@@ -675,3 +675,57 @@ def test_dedupe_defaults_are_safe_and_bad_file_values_fall_back(temp_config):
     cfg = config.load_config()
     assert cfg["dedupe_mode"] == "log"
     assert cfg["dedupe_same_album"] == "skip"
+
+
+def test_unreadable_file_refuses_changes(temp_config):
+    with open(temp_config, "w") as f:
+        f.write('{"lidarr_url": "http://x"')
+    with pytest.raises(config.ConfigFileError):
+        config.update_config(lambda cfg: cfg.update({"scheduler_interval": 5}))
+    with open(temp_config) as f:
+        assert f.read() == '{"lidarr_url": "http://x"'
+
+
+def test_empty_file_is_a_fresh_install(temp_config):
+    open(temp_config, "w").close()
+    config.update_config(lambda cfg: cfg.update({"scheduler_interval": 5}))
+    assert config.load_config()["scheduler_interval"] == 5
+
+
+def test_hand_edited_types_fall_back(temp_config):
+    with open(temp_config, "w") as f:
+        f.write(
+            '{"scheduler_interval": Infinity, "forbidden_words": null,'
+            ' "discord_log_types": "album_error", "telegram_chat_id": -100123,'
+            ' "lidarr_path": ["/music"], "scheduler_retry_after_hours": NaN}'
+        )
+    cfg = config.load_config()
+    assert cfg["scheduler_interval"] == 60
+    assert "remix" in cfg["forbidden_words"]
+    assert isinstance(cfg["discord_log_types"], list)
+    assert cfg["telegram_chat_id"] == "-100123"
+    assert cfg["lidarr_path"] == ""
+    assert cfg["scheduler_retry_after_hours"] == 24.0
+
+
+def test_failed_in_place_write_keeps_the_old_settings(temp_config, monkeypatch):
+    config.update_config(lambda cfg: cfg.update({"scheduler_interval": 5}))
+    size = os.path.getsize(temp_config)
+    real_dump = json.dump
+
+    def busy(*a):
+        raise OSError(16, "busy")
+
+    def full_disk(data, f, **kw):
+        if f.name == temp_config:
+            raise OSError(28, "No space left on device")
+        real_dump(data, f, **kw)
+
+    monkeypatch.setattr(config.os, "replace", busy)
+    with monkeypatch.context() as m:
+        m.setattr(config.json, "dump", full_disk)
+        with pytest.raises(OSError):
+            config.update_config(lambda cfg: cfg.update({"scheduler_interval": 7}))
+    assert os.path.getsize(temp_config) == size
+    config.update_config(lambda cfg: cfg.update({"scheduler_interval": 9}))
+    assert config.load_config()["scheduler_interval"] == 9

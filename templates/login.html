@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
     {% include "_head.html" %}
-    <title>{{ "Create your login" if first_run else "Sign in" }} — Lidarr YouTube Downloader</title>
+    <title>{{ "Settings unreadable" if config_error else "Create your login" if first_run else "Sign in" }} — Lidarr YouTube Downloader</title>
     <style>
         .login-body {
             display: flex;
@@ -69,9 +69,15 @@
         <header class="login-head">
             <img class="login-mark" src="/static/favicon.svg" alt="" width="56" height="56">
             <p class="t-eyebrow">Lidarr YouTube Downloader</p>
-            <h1 class="t-title2">{{ "Create your login" if first_run else "Sign in" }}</h1>
-            {% if first_run %}<p class="t-subhead login-lede">Choose the username and password that protect this app. Lidarr&#39;s Newznab / SABnzbd connection keeps working without it.</p>{% endif %}
+            <h1 class="t-title2">{{ "Settings unreadable" if config_error else "Create your login" if first_run else "Sign in" }}</h1>
+            {% if first_run and not config_error %}<p class="t-subhead login-lede">Choose the username and password that protect this app. Lidarr&#39;s Newznab / SABnzbd connection keeps working without it.</p>{% endif %}
         </header>
+        {% if config_error %}
+        <div class="ui-callout ui-callout-danger" role="alert">
+            <svg class="ico" aria-hidden="true"><use href="/static/icons.svg#i-alert"></use></svg>
+            <div class="ui-callout-body"><p class="ui-callout-text">{{ config_error }}</p></div>
+        </div>
+        {% else %}
         <div class="ui-card ui-card-lg">
             <form class="login-form" id="loginForm" novalidate>
                 <div class="ui-field">
@@ -100,7 +106,9 @@
                 </button>
             </form>
         </div>
+        {% endif %}
     </main>
+    {% if not config_error %}
     <script>
         (function () {
             var form = document.getElementById('loginForm');
@@ -161,5 +169,6 @@
             });
         })();
     </script>
+    {% endif %}
 </body>
 </html>

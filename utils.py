@@ -1,5 +1,6 @@
 """Shared utility functions for Lidarr YouTube Downloader."""
 
+import json
 import logging
 import os
 import re
@@ -250,6 +251,10 @@ def _json_object():
         return {}
     if not isinstance(data, dict):
         raise InvalidRequestBody("Request body must be a JSON object")
+    try:
+        json.dumps(data, ensure_ascii=False).encode()
+    except UnicodeEncodeError:
+        raise InvalidRequestBody("Request body has invalid characters") from None
     return data
 
 

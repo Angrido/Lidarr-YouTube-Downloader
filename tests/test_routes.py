@@ -4762,3 +4762,11 @@ class TestThumbnailProxy:
         resp = client.get("/api/thumbnail?url=https://www.youtube.com/redirect")
         assert resp.status_code == 400
         assert fetched == ["https://www.youtube.com/redirect"]
+
+
+def test_a_number_out_of_range_is_a_bad_request(client):
+    for body in ('{"album_id": 100000000000000000000000000}', '{"album_id": 1e999}'):
+        resp = client.post(
+            "/api/download/queue", data=body, content_type="application/json",
+        )
+        assert resp.status_code == 400, body
