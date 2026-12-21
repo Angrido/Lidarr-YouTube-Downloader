@@ -464,7 +464,7 @@ class TestInvalidKeyIsPerKey:
                 return _Resp({
                     "status": "error",
                     "error": {"code": 4, "message": "invalid API key"},
-                })
+                }, status=400)
             return _Resp({"status": "ok", "results": []})
 
         monkeypatch.setattr("fingerprint.requests.post", _post)
