@@ -285,6 +285,17 @@ class TestFeeds:
         assert all(s["available"] for s in data["songs"])
         assert data["artists"][0]["rank"] == "1"
 
+    def test_chart_ranks_stay_with_their_artist(self, yt):
+        page = fx("get_charts_IT")
+        first, second, third = page["artists"][:3]
+        yt.overrides["get_charts"] = {**page, "artists": [first, {"title": "no id"}, second, third]}
+        assert [a["rank"] for a in explore.charts("IT")["artists"]] == ["1", "2", "3"]
+
+    @pytest.mark.parametrize("value", [123, ["x"], None, {}])
+    def test_ids_must_be_text(self, value):
+        with pytest.raises(explore.ExploreError):
+            explore._validate("album", value)
+
     def test_charts_country_validated(self, yt):
         with pytest.raises(explore.ExploreError):
             explore.charts("ITA")

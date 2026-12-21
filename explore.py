@@ -433,8 +433,8 @@ def normalize_item(raw):
     if kind in ("song", "video"):
         item["album"] = _album_ref(raw)
         item["available"] = raw.get("isAvailable") is not False
-        if raw.get("rank"):
-            item["rank"] = _str(str(raw.get("rank")))
+    if kind in ("song", "video", "artist") and raw.get("rank"):
+        item["rank"] = _str(str(raw["rank"]))
     if kind == "album":
         playlist_id = raw.get("audioPlaylistId") or raw.get("playlistId") or ""
         item["playlistId"] = playlist_id if PLAYLIST_ID_RE.match(playlist_id or "") else ""
@@ -835,9 +835,6 @@ def charts(country=None):
             kinds=("playlist",),
         )
         artists = normalize_items(data.get("artists"), kinds=("artist",))
-        for raw, item in zip(data.get("artists") or [], artists):
-            if isinstance(raw, dict) and raw.get("rank"):
-                item["rank"] = _str(str(raw["rank"]))
         songs = normalize_items(
             data.get("songs", {}).get("items") if isinstance(data.get("songs"), dict) else data.get("songs"),
             limit=50,
@@ -888,7 +885,7 @@ def _validate(kind, value):
         "album": ALBUM_ID_RE, "artist": ARTIST_ID_RE,
         "playlist": PLAYLIST_ID_RE, "video": VIDEO_ID_RE,
     }[kind]
-    value = (value or "").strip()
+    value = value.strip() if isinstance(value, str) else ""
     if not pattern.match(value):
         raise ExploreError(f"Invalid {kind} id.")
     return value
