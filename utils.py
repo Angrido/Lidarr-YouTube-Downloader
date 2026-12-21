@@ -74,13 +74,17 @@ def check_rate_limit(key, store, window=2, max_requests=5):
         True if the request is allowed, False if rate-limited.
     """
     now = time.time()
-    if key not in store:
-        store[key] = []
-    store[key] = [t for t in store[key] if now - t < window]
-    if len(store[key]) >= max_requests:
-        return False
-    store[key].append(now)
-    return True
+    with _rate_limit_lock:
+        if len(store) > _RATE_LIMIT_MAX_KEYS:
+            for stale in [k for k, seen in store.items() if now - seen[-1] >= 60]:
+                del store[stale]
+        recent = [t for t in store.get(key, ()) if now - t < window]
+        allowed = len(recent) < max_requests
+        if allowed:
+            recent.append(now)
+        if recent:
+            store[key] = recent
+        return allowed
 
 
 def get_umask():
@@ -226,6 +230,8 @@ DOWNLOAD_DIR = os.getenv("DOWNLOAD_PATH", "")
 
 
 rate_limit_store = {}
+_rate_limit_lock = threading.Lock()
+_RATE_LIMIT_MAX_KEYS = 500
 
 
 class InvalidRequestBody(ValueError):
