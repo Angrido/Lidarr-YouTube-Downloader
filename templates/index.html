@@ -1080,7 +1080,7 @@
             } else if (currentSort === "alpha") {
                 currentFiltered.sort((a, b) => (a.title || "").localeCompare(b.title || ""));
             } else {
-                currentFiltered.sort((a, b) => new Date(b.releaseDate) - new Date(a.releaseDate));
+                currentFiltered.sort((a, b) => (b.releaseDate || "").localeCompare(a.releaseDate || ""));
             }
         }
 
@@ -1467,7 +1467,6 @@
                 $("statTodayWrap").hidden = false;
             }
             $("queueActive").textContent = active ? "1 downloading" : "Idle";
-            $("queueTile").setAttribute("aria-label", `Queue: ${typeof queued === "number" ? queued : $("statQueue").textContent} albums, ${active ? "1 downloading" : "idle"}. Open Downloads`);
         }
 
         // Time left on the queue, as a second line on the Queue tile.
@@ -1921,6 +1920,7 @@
             $("tracksCover").innerHTML = artworkImg(coverOf(album));
             $("tracksFoot").innerHTML = `<button type="button" class="ui-btn ui-btn-ghost tl-exclude" data-action="exclude">${UI.icon("ban")}Never download</button><button type="button" class="ui-btn ui-btn-secondary" data-modal-close>Close</button>${queueBtnHtml(album, "Add album to queue")}`;
             updateQueueButtons();
+            delete albumTracksCache[albumId];
             UI.openModal("tracksModal");
             await loadAndRenderTracks(albumId);
         }
@@ -2144,6 +2144,19 @@
             }
         }
 
+        let idleTimer = null;
+
+        function endRun() {
+            clearTimeout(idleTimer);
+            idleTimer = null;
+            $("nowPlaying").hidden = true;
+            if (!wasDownloadActive) return;
+            wasDownloadActive = false;
+            checkFailedTracks();
+            updateStats();
+            UI.refreshNav();
+        }
+
         function handleProgressUpdate(data, queue) {
             data = data || {};
             queue = Array.isArray(queue) ? queue : [];
@@ -2157,21 +2170,18 @@
                 if (queue.length > 0) {
                     queuedAlbumIds = new Set(queue.map((q) => q.id));
                     updateQueueButtons();
+                    if (wasDownloadActive && !idleTimer) idleTimer = setTimeout(endRun, 5000);
                     return;
                 }
-                if (wasDownloadActive) {
-                    wasDownloadActive = false;
-                    checkFailedTracks();
-                    updateStats();
-                    UI.refreshNav();
-                }
-                $("nowPlaying").hidden = true;
+                endRun();
                 clearCardProgress();
                 queuedAlbumIds = new Set();
                 updateQueueButtons();
                 return;
             }
 
+            clearTimeout(idleTimer);
+            idleTimer = null;
             if (!wasDownloadActive) UI.refreshNav();
             wasDownloadActive = true;
             $("nowPlaying").hidden = false;

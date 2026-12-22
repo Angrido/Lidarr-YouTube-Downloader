@@ -949,6 +949,19 @@ code, kbd, pre, samp {
     .app-main { padding: var(--sp-6) var(--sp-6) var(--sp-16); }
 }
 
+@media (max-height: 600px) {
+    .app-sidebar { padding-top: var(--sp-3); padding-bottom: var(--sp-3); }
+    .app-sidebar .app-brand { flex: none; padding-bottom: var(--sp-3); }
+    .app-nav {
+        flex: 0 1 auto;
+        min-height: 0;
+        overflow-y: auto;
+        scrollbar-width: thin;
+    }
+    .app-nav-link { flex: none; }
+    .app-sidebar-foot { flex: none; padding-top: var(--sp-2); }
+}
+
 @media (max-width: 720px) {
     .app-sidebar { display: none; }
     .app-main {
@@ -1746,6 +1759,11 @@ code, kbd, pre, samp {
     color: var(--text-3);
     margin-top: 2px;
     line-height: 1.45;
+}
+
+.ui-group-row-desc a {
+    text-decoration: underline;
+    text-underline-offset: 2px;
 }
 
 .ui-group-row-control {
@@ -3378,11 +3396,13 @@ body.has-player .app-main {
    segments keep their compact look and get an invisible 44px hit area. */
 @media (max-width: 720px), (pointer: coarse) {
     .ui-btn,
-    .ui-btn-sm { min-height: 44px; }
+    .ui-btn-sm { min-height: 44px; min-width: 44px; }
     .ui-btn-icon,
     .ui-btn-icon.ui-btn-sm { width: 44px; min-width: 44px; }
     .ui-input,
     .ui-select { min-height: 44px; }
+    .app-topbar .app-brand,
+    .app-user-menu .ui-menu-item { min-height: 44px; }
     .ui-chip { height: 34px; }
     .ui-segmented > button,
     .ui-segmented > label { min-height: 34px; }

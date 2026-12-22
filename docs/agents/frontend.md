@@ -50,7 +50,8 @@ variables, theme toggles, navigation or Font Awesome**.
   `localStorage.theme`; **dark when nothing is stored**, and `auto` is
   stored explicitly — the pre-paint script in `_head.html` mirrors this;
   `themechange` event, `theme-color` meta kept in sync), `UI.icon(name)`, `UI.escape`, `UI.formatSpeed` (yt-dlp speed string, empty when unknown), `UI.toast(msg, {type, action})`,
-  `UI.openModal/closeModal` (Esc, backdrop, focus trap/restore),
+  `UI.openModal/closeModal` (Esc, backdrop, focus trap/restore; reopening
+  a dialog that is still closing cancels the close),
   `UI.confirm({...})` → Promise, `UI.guard(btn, fn)` (in-flight guard +
   spinner), `UI.fetchJSON`, `UI.poll(fn, ms)` (never overlaps, pauses in
   hidden tabs), nav badges from `/api/stats` (`queued`, `active`), and the

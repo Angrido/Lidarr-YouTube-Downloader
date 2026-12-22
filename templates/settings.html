@@ -1007,7 +1007,7 @@
                         <div class="settings-group">
                             <p class="ui-group-title">Spotify playlists</p>
                             <div class="ui-group">
-                                {% call stack_row('spotifyClientId', 'Spotify client ID (optional)', 'Spotify, Deezer, Apple Music and ListenBrainz links work on the YouTube page without keys. Without a key Spotify shows at most the first 100 tracks of a playlist; with an app from <a href="https://developer.spotify.com/dashboard" target="_blank" rel="noopener">developer.spotify.com</a> every track is read.', 'list-music', 'success') %}
+                                {% call stack_row('spotifyClientId', 'Spotify client ID (optional)', 'Spotify, Deezer, Apple Music and ListenBrainz links work on the Import page without keys. Without a key Spotify shows at most the first 100 tracks of a playlist; with an app from <a href="https://developer.spotify.com/dashboard" target="_blank" rel="noopener">developer.spotify.com</a> every track is read.', 'list-music', 'success') %}
                                 <input type="text" class="ui-input t-mono" id="spotifyClientId" placeholder="Client ID" autocomplete="off" spellcheck="false" aria-describedby="spotifyClientId-desc">
                                 {% endcall %}
                                 {% call stack_row('spotifyClientSecret', 'Spotify client secret', 'The secret of the same Spotify app.', 'key', 'gray') %}

@@ -179,7 +179,12 @@
         var modal = resolveModal(target);
         if (!modal) return;
         if (openModals.indexOf(modal) !== -1) return;
-        modal.__returnFocus = document.activeElement;
+        if (modal.__closeTimer) {
+            clearTimeout(modal.__closeTimer);
+            modal.__closeTimer = null;
+        } else {
+            modal.__returnFocus = document.activeElement;
+        }
         modal.classList.remove("is-closing");
         modal.hidden = false;
         modal.style.display = "";
@@ -201,7 +206,10 @@
         if (!modal || modal.hidden) return;
         var idx = openModals.indexOf(modal);
         if (idx !== -1) openModals.splice(idx, 1);
+        if (modal.__closeTimer && !immediate) return;
+        clearTimeout(modal.__closeTimer);
         function finish() {
+            modal.__closeTimer = null;
             modal.hidden = true;
             modal.classList.remove("is-closing", "active", "show", "open");
             modal.setAttribute("aria-hidden", "true");
@@ -215,7 +223,7 @@
             return;
         }
         modal.classList.add("is-closing");
-        setTimeout(finish, 200);
+        modal.__closeTimer = setTimeout(finish, 200);
     }
 
     function prefersReducedMotion() {
@@ -305,8 +313,11 @@
 
     function signOut(btn) {
         setBusy(btn, true, "Signing out…");
-        fetch("/api/auth/logout", { method: "POST" }).catch(function () {}).then(function () {
+        fetchJSON("/api/auth/logout", { method: "POST" }).then(function () {
             location.href = "/login";
+        }, function () {
+            setBusy(btn, false);
+            toast("Could not sign out: the app did not answer. Try again.", { type: "error" });
         });
     }
 
@@ -541,6 +552,7 @@
         if (nav) {
             var indicator = nav.querySelector(".app-nav-indicator");
             var current = nav.querySelector('[aria-current="page"]');
+            if (current) nav.scrollTop = current.offsetTop - nav.clientHeight / 2;
             if (indicator && current) {
                 nav.classList.add("has-indicator");
                 var place = function (el, animate) {

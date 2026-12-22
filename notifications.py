@@ -154,6 +154,11 @@ def send_telegram(
                 "Telegram API returned %d: %s",
                 response.status_code, response.text[:500],
             )
+            if photo_url and response.status_code == 400:
+                send_telegram(
+                    message, log_type, parse_mode=parse_mode,
+                    disable_notification=disable_notification,
+                )
     except Exception as e:
         logger.warning(
             "Telegram notification failed: %s",

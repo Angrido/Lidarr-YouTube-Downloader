@@ -963,7 +963,7 @@
             opts = opts || {};
             const available = item.available !== false && !!item.id;
             const art = opts.numbers
-                ? `<span>${esc(item.trackNumber || index + 1)}</span>`
+                ? `<span aria-hidden="true">${esc(item.trackNumber || index + 1)}</span>`
                 : (item.thumbnail ? img(item.thumbnail, "", 88) : UI.icon("music"));
             const albumLink = !opts.noAlbum && item.album && item.album.name
                 ? (item.album.id ? ` · <a href="/explore?album=${enc(item.album.id)}" data-route><bdi>${esc(item.album.name)}</bdi></a>` : ` · <bdi>${esc(item.album.name)}</bdi>`)
@@ -975,7 +975,7 @@
             const rank = opts.rank && item.rank ? `<span class="ex-row-rank">${esc(item.rank)}</span>` : "";
             return `<div class="ex-row${check || rank ? " ex-row-lead" : ""}" data-vid="${esc(item.id)}"${available ? "" : ' aria-disabled="true"'}>
                 ${check}${rank}
-                <button type="button" class="ex-row-play${opts.numbers ? " is-number" : ""}" data-play="${list}:${index}" ${available ? "" : "disabled"} aria-label="${available ? "Play preview of " + esc(item.title) : esc(item.title) + " is unavailable"}">${art}<span class="ex-row-icon" aria-hidden="true">${UI.icon("play")}</span></button>
+                <button type="button" class="ex-row-play${opts.numbers ? " is-number" : ""}" data-play="${list}:${index}" ${available ? "" : "disabled"} ><span class="sr-only">${available ? "Play preview of " + esc(item.title) : esc(item.title) + " is unavailable"}</span>${art}<span class="ex-row-icon" aria-hidden="true">${UI.icon("play")}</span></button>
                 <div class="ex-row-main">
                     <div class="ex-row-title"><span><bdi>${esc(item.title)}</bdi></span>${item.explicit ? '<span class="ex-explicit" title="Explicit" aria-label="Explicit">E</span>' : ""}</div>
                     <div class="ex-row-sub">${sub || "&nbsp;"}</div>

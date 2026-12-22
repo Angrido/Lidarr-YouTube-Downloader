@@ -357,6 +357,26 @@ def test_send_telegram_uses_sendphoto_when_photo_url(
 
 @patch("notifications.requests.post")
 @patch("notifications.load_config")
+def test_send_telegram_falls_back_to_text_when_the_photo_is_refused(
+    mock_cfg, mock_post, mock_config
+):
+    mock_cfg.return_value = mock_config
+    mock_post.side_effect = [
+        MagicMock(status_code=400, text="wrong file identifier/HTTP URL specified"),
+        MagicMock(status_code=200),
+    ]
+    notifications.send_telegram(
+        "body", log_type="album_error", parse_mode="MarkdownV2",
+        photo_url="https://img.example.com/gone.jpg",
+    )
+    photo, text = mock_post.call_args_list
+    assert photo.args[0].endswith("/sendPhoto")
+    assert text.args[0].endswith("/sendMessage")
+    assert text.kwargs["json"]["text"] == "body"
+
+
+@patch("notifications.requests.post")
+@patch("notifications.load_config")
 def test_send_telegram_uses_sendmessage_without_photo(
     mock_cfg, mock_post, mock_config
 ):

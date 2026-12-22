@@ -148,6 +148,27 @@ def test_search_matches_album(client):
     assert "Daft Punk - Discovery" in body
 
 
+@pytest.mark.parametrize("cached, wanted", [
+    (("Björk", "Début"), ("Bjork", "Debut")),
+    (("Кино", "Группа крови"), ("Кино", "Группа крови")),
+    (("!!!", "Louden Up Now"), ("!!!", "Louden Up Now")),
+])
+def test_search_matches_accents_and_other_scripts(client, monkeypatch, cached, wanted):
+    monkeypatch.setattr(models, "_album_index_key", None)
+    _seed_album(album_id=42, artist=cached[0], title=cached[1])
+    assert download_client._match_album(*wanted)["album_id"] == 42
+
+
+@pytest.mark.parametrize("cached", [
+    ("Кино", "Группа крови"), ("!!!", "Daft Punk Is Playing"), ("米津玄師", "STRAY SHEEP"),
+])
+def test_search_does_not_match_an_unrelated_album(client, monkeypatch, cached):
+    monkeypatch.setattr(models, "_album_index_key", None)
+    _seed_album(album_id=42, artist=cached[0], title=cached[1])
+    assert download_client._match_album("Daft Punk", "") is None
+    assert download_client._match_album("Daft Punk", cached[1]) is None
+
+
 def test_search_no_match_returns_empty(client):
     _seed_album()
     resp = client.get(
@@ -252,6 +273,23 @@ def test_addfile_blocked_after_failed_client_job(client):
     assert resp.get_json()["status"] is False
     assert models.get_queue_length() == 0
     assert not download_client.is_client_album(42)
+
+
+def test_grab_of_an_excluded_album_is_refused(client):
+    _seed_album(album_id=42)
+    models.exclude_album(42, "Discovery", "Daft Punk")
+    nzb = download_client._build_nzb(42, "Daft Punk - Discovery", "music")
+    by_file = client.post(
+        "/api/sabnzbd/api?mode=addfile&apikey=secret&cat=music",
+        data={"name": (io.BytesIO(nzb.encode()), "release.nzb")},
+        content_type="multipart/form-data",
+    )
+    by_url = client.get(
+        "/api/sabnzbd/api?mode=addurl&apikey=secret&name=http://x/get%3Fid%3D42",
+    )
+    assert by_file.get_json()["status"] is False
+    assert by_url.get_json()["status"] is False
+    assert models.get_queue_length() == 0
 
 
 def test_addfile_not_blocked_after_manual_attempt(client):

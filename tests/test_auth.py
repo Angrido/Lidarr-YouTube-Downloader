@@ -331,3 +331,66 @@ class TestLoginTiming:
         )
         assert resp.status_code == 401
         assert calls == ["secret-pass"]
+
+
+class TestUnreadableConfig:
+    @pytest.fixture(autouse=True)
+    def _required(self, monkeypatch):
+        monkeypatch.delenv("AUTH_REQUIRED", raising=False)
+
+    def _corrupt(self, client, tmp_path):
+        _enable(client)
+        path = tmp_path / "config.json"
+        path.write_text(path.read_text()[:-5])
+        return path
+
+    def test_nobody_can_create_a_new_login(self, client, tmp_path):
+        path = self._corrupt(client, tmp_path)
+        before = path.read_bytes()
+        resp = _fresh(client).post(
+            "/api/auth/setup", json={"username": "intruder", "password": "intruder-pass"},
+        )
+        assert resp.status_code == 503
+        assert path.read_bytes() == before
+        assert _fresh(client).get("/api/config").status_code == 401
+
+    def test_login_explains_what_to_fix(self, client, tmp_path):
+        self._corrupt(client, tmp_path)
+        page = _fresh(client).get("/login").get_data(as_text=True)
+        assert "config.json cannot be read" in page
+        assert "loginForm" not in page
+        resp = _fresh(client).post(
+            "/api/auth/login", json={"username": "lucio", "password": "secret-pass"},
+        )
+        assert resp.status_code == 503
+
+    def test_the_login_is_back_once_the_file_is_fixed(self, client, tmp_path):
+        _enable(client)
+        saved = (tmp_path / "config.json").read_text()
+        path = tmp_path / "config.json"
+        path.write_text(saved[:-5])
+        assert _fresh(client).get("/api/config").status_code == 401
+        path.write_text(saved)
+        resp = _fresh(client).post(
+            "/api/auth/login", json={"username": "lucio", "password": "secret-pass"},
+        )
+        assert resp.status_code == 200
+
+    def test_env_credentials_keep_working(self, client, tmp_path, monkeypatch):
+        self._corrupt(client, tmp_path)
+        monkeypatch.setenv("AUTH_USERNAME", "boss")
+        monkeypatch.setenv("AUTH_PASSWORD", "env-secret")
+        resp = _fresh(client).post(
+            "/api/auth/login", json={"username": "boss", "password": "env-secret"},
+        )
+        assert resp.status_code == 200
+
+
+def test_lone_surrogates_are_a_bad_request(client):
+    _enable(client)
+    for path in ("/api/auth/login", "/api/auth/setup"):
+        resp = client.post(
+            path, data='{"username": "\\ud800", "password": "\\udfff-password"}',
+            content_type="application/json",
+        )
+        assert resp.status_code == 400, path

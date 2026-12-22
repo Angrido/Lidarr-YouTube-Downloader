@@ -24,6 +24,16 @@
   `X-Content-Type-Options: nosniff` and `Referrer-Policy: same-origin`.
 - Lidarr deleting a download-client job with *delete files* can no longer
   remove the whole download folder when the job pointed at it.
+- **A damaged `config.json` no longer opens the app**: when the file could
+  not be read the login fell back to "not set up yet", so whoever reached
+  the page first could create the account. The app now stays closed and says
+  which file to fix; the file is left untouched.
+- A playlist cover is fetched with the same checks as the thumbnail proxy
+  (allowed hosts on every redirect, image types only, 8 MB).
+- The sign-in rate limit is safe under parallel requests, and its memory no
+  longer grows with every new address.
+- Lidarr can no longer grab an album marked *Never download* through the
+  download client.
 
 ### Added
 - **Account menu**: once signed in, the sidebar (and the avatar in the phone
@@ -32,6 +42,41 @@
   Settings.
 
 ### Fixed
+- **Manual downloads reach the library**: a track fetched by hand stayed in
+  the download folder when a library folder is set; it is now moved there
+  like an album run does.
+- **An interrupted copy to the library is picked up again**: albums left in
+  the download folder by a full or unreachable library were never copied.
+  The next run copies them without downloading again, a file is never left
+  half written, and the failure shows in Logs as *Import failed*.
+- **Full disk**: with `/config` on the full disk a failed track was not
+  recorded and the queue did not pause.
+- An album whose tracks were all skipped no longer counts as downloaded.
+- Telegram sends the text when it refuses the cover (the notification used
+  to be lost); Discord shows the cover of playlist imports again.
+- Lidarr's search through the bridge matches accented and non-Latin names
+  exactly (an artist in another script used to match any search).
+- Explore's artist chart shows the right rank when an entry is unusable.
+- Covers are found for names with quotes, and PNG covers are tagged as PNG.
+- An invalid AcoustID key is reported as such instead of "no match".
+- The queue no longer jumps back to the old order for a few seconds after a
+  drag.
+- Malformed requests (out-of-range numbers, broken Unicode, a list where
+  text belongs) answer 400 instead of 500.
+- A playlist import without an album title keeps the playlist's name in the
+  history, a stopped import no longer sends a *Failed* alert, and the
+  summary no longer counts failed tracks as saved.
+- **Phone in landscape and short windows**: Settings, the account menu and
+  the theme toggle were outside the window with no way to scroll to them.
+- A dialog reopened right after closing it vanished and left the page
+  unscrollable.
+- *Now downloading* stayed on the last album while the queue was paused or
+  outside its hours; the pause button now follows a pause made on another
+  device.
+- Two tracks with the same title on one album were shown as one row in the
+  Downloads history.
+- Screen readers and voice control read the brand, account and play buttons
+  with the text on screen; the login error points at the field to fix.
 - A queue moving only a few tracks a day showed "0.0 tracks/min" beside a
   days-long estimate; the pace now reads in tracks/h or tracks/day.
 - The Library card showed yt-dlp's raw speed ("3.18MiB/s", or "N/A"); it

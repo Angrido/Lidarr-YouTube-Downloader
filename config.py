@@ -17,6 +17,11 @@ import uuid
 logger = logging.getLogger(__name__)
 
 CONFIG_FILE = "/config/config.json"
+CONFIG_ERROR_MESSAGE = (
+    "config.json cannot be read, so the saved login and settings are locked. "
+    "Fix or restore the file in the /config folder (or delete it to start over), "
+    "then reload this page."
+)
 
 _file_write_lock = threading.Lock()
 _config_update_lock = threading.RLock()
@@ -36,6 +41,10 @@ def _config_file_key():
     except OSError:
         return None
     return (CONFIG_FILE, st.st_mtime_ns, st.st_size)
+
+
+class ConfigFileError(RuntimeError):
+    pass
 
 
 def invalidate_config_cache():
@@ -655,8 +664,9 @@ def load_config():
         # int(...) on it (e.g. the scheduler / yt-dlp options).
         env_defaults = dict(config)
         try:
-            with open(CONFIG_FILE, "r") as f:
-                file_config = json.load(f)
+            with open(CONFIG_FILE, "r", encoding="utf-8") as f:
+                raw = f.read()
+            file_config = json.loads(raw) if raw.strip() else {}
             if not isinstance(file_config, dict):
                 raise ValueError("top-level value is not an object")
             for key in config.keys():
@@ -665,13 +675,30 @@ def load_config():
                 if key in file_config:
                     config[key] = file_config[key]
         except (ValueError, OSError) as e:
-            logger.warning("Failed to load config file %s: %s", CONFIG_FILE, e)
+            config["config_error"] = str(e)
+            if str(e) not in _warned_invalid:
+                _warned_invalid.add(str(e))
+                logger.error(
+                    "Cannot read %s (%s): settings are locked until it is fixed",
+                    CONFIG_FILE, e,
+                )
 
+        for _k in LIST_CONFIG_KEYS:
+            if not isinstance(config[_k], list) or not all(
+                isinstance(item, str) for item in config[_k]
+            ):
+                logger.warning("Invalid %s in config.json; using the default", _k)
+                config[_k] = env_defaults[_k]
+        for _k, default in env_defaults.items():
+            if isinstance(default, str) and not isinstance(config[_k], str):
+                config[_k] = (
+                    str(config[_k]) if type(config[_k]) in (int, float) else default
+                )
         for _k in INT_CONFIG_KEYS:
             if _k in config:
                 try:
                     config[_k] = int(config[_k])
-                except (TypeError, ValueError):
+                except (TypeError, ValueError, OverflowError):
                     logger.warning(
                         "Invalid %s=%r in config.json; using %r",
                         _k, config[_k], env_defaults.get(_k),
@@ -697,10 +724,10 @@ def load_config():
                 config[_k] = env_defaults[_k]
         if "scheduler_retry_after_hours" in config:
             try:
-                config["scheduler_retry_after_hours"] = float(
+                config["scheduler_retry_after_hours"] = _parse_float(
                     config["scheduler_retry_after_hours"]
                 )
-            except (TypeError, ValueError):
+            except ValueError:
                 config["scheduler_retry_after_hours"] = env_defaults.get(
                     "scheduler_retry_after_hours", 24.0
                 )
@@ -788,7 +815,7 @@ def load_config():
     if config["path_conflict"]:
         logger.warning(f"Path Conflict Detected: {l_path}")
 
-    if cache_key is not None:
+    if cache_key is not None and "config_error" not in config:
         _config_cache = copy.deepcopy(config)
         _config_cache_key = cache_key
     return config
@@ -830,8 +857,9 @@ def _write_atomic(data):
         except OSError as e:
             if e.errno not in (errno.EBUSY, errno.EXDEV):
                 raise
-            with open(CONFIG_FILE, "w") as f:
+            with open(CONFIG_FILE, "r+") as f:
                 json.dump(data, f, indent=2)
+                f.truncate()
                 f.flush()
                 os.fsync(f.fileno())
     finally:
@@ -855,6 +883,8 @@ def save_config(config):
 def update_config(mutator):
     with _config_update_lock:
         cfg = load_config()
+        if cfg.get("config_error"):
+            raise ConfigFileError(CONFIG_ERROR_MESSAGE)
         mutator(cfg)
         save_config(cfg)
     return cfg

@@ -3092,6 +3092,21 @@ class TestPostprocessFailureReason:
         assert len(self.notified) == 1
         assert self.notified[0]["log_type"] == "album_error"
 
+    def test_failures_are_recorded_when_config_is_on_the_full_disk(
+        self, tmp_path, monkeypatch,
+    ):
+        import processing
+
+        def full(mutate):
+            raise OSError(28, "No space left on device")
+
+        monkeypatch.setattr(processing, "update_config", full)
+        failed = self._fail_with(
+            tmp_path, monkeypatch,
+            "ERROR: [Errno 28] No space left on device", n_tracks=2,
+        )
+        assert [f["reason"].startswith(models.DISK_FULL_PREFIX) for f in failed] == [True, True]
+
     def test_ordinary_failure_leaves_the_queue_running(
         self, tmp_path, monkeypatch,
     ):
@@ -4079,6 +4094,96 @@ class TestCleanupAfterLibraryCopy:
         (finished / "cover.jpg").write_text("x")
         self._run(monkeypatch, tmp_path)
         assert not (tmp_path / "Art").exists()
+
+
+class TestLibraryCopyFailures:
+    """A failed copy to the library is reported, and the next run copies the
+    files instead of answering "nothing to download" for ever."""
+
+    def _run(self, monkeypatch, tmp_path, *, downloaded=True, album=None, tracks_result=None):
+        import processing
+        calls, logs = [], []
+        wiring = TestDeferredAlbumSkipsNetworkWork()
+        wiring._wire(monkeypatch, tmp_path / "dl", calls, logs)
+        (tmp_path / "music").mkdir(exist_ok=True)
+        folder = tmp_path / "dl" / "Art" / "A (2020)"
+        folder.mkdir(parents=True, exist_ok=True)
+        if downloaded:
+            (folder / "01 - Song.mp3").write_bytes(b"AUDIO")
+        monkeypatch.setattr(processing, "makedirs_safe", lambda p, bases: os.makedirs(p, exist_ok=True))
+        monkeypatch.setattr(processing, "send_notifications", lambda *a, **k: None)
+        monkeypatch.setattr(processing, "ensure_artist_image", lambda *a, **k: None)
+        monkeypatch.setattr(processing, "lidarr_request", lambda *a, **k: album or wiring._album())
+        monkeypatch.setattr(
+            processing, "load_config",
+            lambda: {"audio_format": "mp3", "lidarr_path": str(tmp_path / "music")},
+        )
+        if tracks_result:
+            monkeypatch.setattr(processing, "_download_tracks", lambda *a, **k: tracks_result)
+            monkeypatch.setattr(processing, "_handle_post_download", lambda *a, **k: None)
+        result = processing.process_album_download(77, ignore_backoff=True)
+        return result, logs, folder, tmp_path / "music" / "Art" / "A (2020)"
+
+    def _break_copies(self, monkeypatch):
+        import processing
+
+        def half(src, dst):
+            with open(dst, "wb") as f:
+                f.write(b"AU")
+            raise OSError(28, "No space left on device")
+
+        monkeypatch.setattr(processing.shutil, "copyfile", half)
+
+    def test_failure_is_logged_and_leaves_no_half_file(self, tmp_path, monkeypatch):
+        self._break_copies(monkeypatch)
+        album = TestDeferredAlbumSkipsNetworkWork()._album()
+        album["tracks"].append({"title": "Two", "trackNumber": 2})
+        _, logs, folder, library = self._run(
+            monkeypatch, tmp_path, album=album,
+            tracks_result=([], [{"title": "Two"}], 5, {}),
+        )
+        assert "import_failed" in logs and "import_success" not in logs
+        assert (folder / "01 - Song.mp3").exists()
+        assert os.listdir(library) == []
+
+    def test_next_run_copies_the_files_left_behind(self, tmp_path, monkeypatch):
+        models.add_track_download(
+            album_id=77, album_title="A", artist_name="Art", track_title="Song",
+            track_number=1, success=True, error_message="", youtube_url="",
+            youtube_title="", match_score=1, duration_seconds=0,
+            album_path=str(tmp_path / "dl" / "Art" / "A (2020)"),
+            lidarr_album_path="", cover_url="",
+        )
+        result, logs, folder, library = self._run(monkeypatch, tmp_path)
+        assert (library / "01 - Song.mp3").read_bytes() == b"AUDIO"
+        assert not folder.exists()
+        assert "import_success" in logs
+        assert result["album_path"] == str(library)
+        assert models.get_track_downloads_for_album(77)[0]["lidarr_album_path"] == str(library)
+
+    def test_files_of_a_finished_lidarr_grab_are_left_for_lidarr(self, tmp_path, monkeypatch):
+        models.upsert_client_job({
+            "nzo_id": "n", "album_id": 77, "status": "completed", "added_ts": 1,
+        })
+        _, logs, folder, library = self._run(monkeypatch, tmp_path)
+        assert (folder / "01 - Song.mp3").exists()
+        assert not library.exists()
+        assert "import_success" not in logs
+
+    def test_every_track_skipped_is_not_a_success(self, tmp_path, monkeypatch):
+        import processing
+        monkeypatch.setattr(processing, "_download_tracks", lambda *a, **k: ([], [], 0, {}))
+        result, logs, _, _ = self._run(monkeypatch, tmp_path, downloaded=False)
+        assert result == {"stopped": True}
+        assert "download_skipped" in logs
+        assert not {"download_success", "import_success"} & set(logs)
+
+    def test_a_cover_without_a_url_does_not_fail_the_album(self, tmp_path, monkeypatch):
+        album = TestDeferredAlbumSkipsNetworkWork()._album()
+        album["images"] = [{"coverType": "cover"}]
+        result, logs, _, _ = self._run(monkeypatch, tmp_path, album=album)
+        assert result["success"] is True
+        assert "album_error" not in logs
 
 
 class TestMultiDiscTrackNumbers:

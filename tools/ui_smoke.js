@@ -5,8 +5,9 @@
 //
 // Fails (exit 1) on a JavaScript error, a missing aurora layer, a theme that
 // is not dark when nothing is stored, text tokens below WCAG AA, a backdrop
-// filter on album grid cards, or an aurora that still moves under reduced
-// motion.
+// filter on album grid cards, an aurora that still moves under reduced
+// motion, a sidebar button out of reach in a short window, or a dialog that
+// vanishes when reopened while it closes.
 const { chromium } = require("playwright");
 
 const BASE = process.env.PREVIEW_URL || "http://127.0.0.1:5099";
@@ -122,8 +123,49 @@ async function setAppearance(browser, accent, mode) {
   await ctx.close();
 }
 
+async function checkShortWindow(browser) {
+  const ctx = await browser.newContext({ viewport: { width: 740, height: 360 } });
+  const page = await ctx.newPage();
+  await page.goto(BASE + "/settings", { waitUntil: "networkidle" });
+  const hidden = await page.evaluate(() => {
+    const seen = el => {
+      const r = el.getBoundingClientRect();
+      return r.top >= 0 && r.bottom <= innerHeight;
+    };
+    return [...document.querySelectorAll(".app-sidebar-foot button, .app-nav [aria-current]")]
+      .filter(el => el.offsetParent && !seen(el))
+      .map(el => el.getAttribute("aria-label") || el.textContent.trim());
+  });
+  if (hidden.length) fail("/settings [740x360]", `out of the window: ${hidden.join(", ")}`);
+  await ctx.close();
+}
+
+async function checkModalReopen(browser) {
+  const ctx = await browser.newContext({ reducedMotion: "no-preference" });
+  const page = await ctx.newPage();
+  await page.goto(BASE + "/", { waitUntil: "networkidle" });
+  const r = await page.evaluate(async () => {
+    const wait = ms => new Promise(done => setTimeout(done, ms));
+    const modal = document.querySelector(".ui-modal");
+    UI.openModal(modal);
+    UI.closeModal(modal);
+    await wait(50);
+    UI.openModal(modal);
+    await wait(400);
+    const shown = !modal.hidden;
+    UI.closeModal(modal);
+    UI.closeModal(modal);
+    await wait(400);
+    return { shown, closed: modal.hidden, locked: document.documentElement.style.overflow };
+  });
+  if (!r.shown || !r.closed || r.locked) fail("/", `reopening a closing dialog: ${JSON.stringify(r)}`);
+  await ctx.close();
+}
+
 (async () => {
   const browser = await chromium.launch();
+  await checkShortWindow(browser);
+  await checkModalReopen(browser);
   for (const state of STATES) {
     for (const path of PAGES) await check(browser, path, state);
   }

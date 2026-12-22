@@ -589,6 +589,8 @@
         let statusPoller = null;
         let statusPollErrors = 0;
         let importRunning = false;
+        let importSeen = false;
+        let importStartedAt = 0;
         const fieldsEdited = { artist: false, album: false };
 
         const $ = (id) => document.getElementById(id);
@@ -984,6 +986,8 @@
                     }
 
                     importRunning = true;
+                    importSeen = false;
+                    importStartedAt = Date.now();
                     initProgressPanel(selected);
                     $('progressSection').hidden = false;
                     $('progressSection').scrollIntoView({ behavior: scrollBehavior(), block: 'start' });
@@ -1114,16 +1118,19 @@
             stopBtn.innerHTML = UI.icon('stop') + '<span>Stop</span>';
         }
 
-        function finishProgress(done, total) {
+        function finishProgress(saved, total) {
+            const summary = saved + '/' + total + ' tracks downloaded';
             stopStreams();
             setProgress(100);
-            $('progLabel').textContent = 'Complete — ' + done + '/' + total + ' tracks';
-            setProgIcon('done');
+            $('progLabel').textContent = 'Finished — ' + summary;
+            setProgIcon(saved === total ? 'done' : 'error');
             restoreDownloadButton();
             resetStopButton();
             $('stopBtn').hidden = true;
             $('againBtn').hidden = false;
-            UI.toast('Import complete: ' + done + '/' + total + ' tracks.', { type: 'success' });
+            UI.toast('Import finished: ' + summary + '.', {
+                type: saved === total ? 'success' : saved ? 'warning' : 'error',
+            });
             UI.refreshNav();
             loadRecentImports();
         }
@@ -1148,7 +1155,9 @@
         function applyStatus(st) {
             const tracks = st.tracks || [];
 
+            if (st.active) importSeen = true;
             if (!st.active && !tracks.length) return;
+            if (!importSeen && Date.now() - importStartedAt < 3000) return;
 
             const done = tracks.filter((t) => ['done', 'failed', 'skipped'].includes(t.status)).length;
             const total = tracks.length;
@@ -1160,7 +1169,7 @@
 
             if (!st.active && total > 0) {
                 tracks.forEach(renderTrack);
-                finishProgress(done, total);
+                finishProgress(tracks.filter((t) => t.status === 'done').length, total);
                 return;
             } else if (!st.active) {
                 return;

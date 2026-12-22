@@ -8,6 +8,7 @@ import base64
 import json
 import logging
 import os
+import re
 import subprocess
 import threading
 import time
@@ -172,7 +173,7 @@ def tag_mp3(file_path, track_info, album_info, cover_data):
             audio.tags.add(
                 APIC(
                     encoding=3,
-                    mime="image/jpeg",
+                    mime=_cover_mime(cover_data),
                     type=3,
                     desc="Cover",
                     data=cover_data,
@@ -234,7 +235,7 @@ def tag_opus(file_path, track_info, album_info, cover_data):
         if cover_data:
             pic = Picture()
             pic.type = 3
-            pic.mime = "image/jpeg"
+            pic.mime = _cover_mime(cover_data)
             pic.data = cover_data
             audio["metadata_block_picture"] = [
                 base64.b64encode(pic.write()).decode("ascii")
@@ -281,7 +282,13 @@ def tag_m4a(file_path, track_info, album_info, cover_data):
 
         if cover_data:
             audio["covr"] = [
-                MP4Cover(cover_data, imageformat=MP4Cover.FORMAT_JPEG)
+                MP4Cover(
+                    cover_data,
+                    imageformat=(
+                        MP4Cover.FORMAT_PNG if _cover_mime(cover_data) == "image/png"
+                        else MP4Cover.FORMAT_JPEG
+                    ),
+                )
             ]
 
         audio.save()
@@ -616,7 +623,16 @@ def _hires_artwork_url(artwork_url):
     )
 
 
-_IMAGE_MAGIC = (b"\xff\xd8\xff", b"\x89PNG\r\n\x1a\n")
+_PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
+_IMAGE_MAGIC = (b"\xff\xd8\xff", _PNG_MAGIC)
+
+
+def _cover_mime(data):
+    return "image/png" if data.startswith(_PNG_MAGIC) else "image/jpeg"
+
+
+def _search_phrase(text):
+    return '"' + re.sub(r'["\\]', " ", text or "").strip() + '"'
 
 
 def _image_bytes(response):
@@ -685,7 +701,7 @@ def get_deezer_artwork(artist, album):
     """
     try:
         url = "https://api.deezer.com/search/album"
-        params = {"q": f'artist:"{artist}" album:"{album}"', "limit": 5}
+        params = {"q": f"artist:{_search_phrase(artist)} album:{_search_phrase(album)}", "limit": 5}
         r = requests.get(url, params=params, timeout=10)
         data = r.json() or {}
         results = data.get("data", []) or []
@@ -890,7 +906,7 @@ def _musicbrainz_release_id(artist, album):
     try:
         url = "https://musicbrainz.org/ws/2/release/"
         params = {
-            "query": f'artist:"{artist}" AND release:"{album}"',
+            "query": f"artist:{_search_phrase(artist)} AND release:{_search_phrase(album)}",
             "fmt": "json",
             "limit": 5,
         }
@@ -975,8 +991,7 @@ def get_cover_art_archive_artwork(artist, album):
         r = requests.get(
             cover_url, headers=_API_HEADERS, timeout=15, allow_redirects=True
         )
-        if r.status_code == 200 and r.content:
-            return r.content
+        return _image_bytes(r)
     except Exception as e:
         logger.debug(f"Cover Art Archive fetch failed: {e}")
     return None
