@@ -2811,6 +2811,49 @@ def test_manual_track_stays_when_the_library_copy_fails(manual_album, monkeypatc
     assert os.path.exists(os.path.join(row["album_path"], "01 - Song.mp3"))
 
 
+@pytest.mark.parametrize("flag", ["skip", "stop"])
+def test_a_manual_download_can_be_stopped(manual_album, monkeypatch, flag):
+    import manual_download
+    import models
+
+    def fake_dl(candidate, output_path, progress_hook=None, skip_check=None):
+        assert not skip_check()
+        progress_hook({"status": "downloading"})
+        state = manual_download.download_process
+        (state["tracks"][0] if flag == "skip" else state)[flag] = True
+        with pytest.raises(manual_download.TrackSkippedException):
+            progress_hook({"status": "downloading"})
+        return {"skipped": True} if skip_check() else {"success": True}
+
+    monkeypatch.setattr(manual_download, "download_youtube_candidate", fake_dl)
+    manual_album()
+    assert models.get_track_downloads_for_album(5) == []
+    assert models.get_logs(log_type="track_failure")["items"] == []
+
+
+def test_a_manual_download_that_never_gets_a_turn_is_logged(manual_album, monkeypatch):
+    import manual_download
+    import models
+
+    monkeypatch.setattr(manual_download.time, "sleep", lambda s: None)
+    monkeypatch.setitem(manual_download.download_process, "active", True)
+    manual_album()
+    entry = models.get_logs(log_type="track_failure")["items"][0]
+    assert "another download was still running" in entry["details"]
+
+
+def test_manual_retry_tags_the_right_one_of_two_tracks_with_one_title():
+    import manual_download
+
+    album = {"tracks": [
+        {"title": "Interlude", "trackNumber": "3", "id": 1},
+        {"title": "Interlude", "trackNumber": "9", "id": 2},
+        {"title": None, "trackNumber": "4", "id": 3},
+    ]}
+    pick = lambda num: manual_download._resolve_track_info("interlude", num, album, 5)["id"]
+    assert (pick(3), pick(9), pick(12)) == (1, 2, 1)
+
+
 def test_a_failed_manual_track_is_logged(manual_album, monkeypatch):
     import manual_download
     import models
