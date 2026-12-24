@@ -21,6 +21,7 @@ import vpn
 import models
 from config import load_config
 from downloader import (
+    _extract_video_id,
     cookiefile_for_ytdlp,
     download_track_youtube,
     download_youtube_candidate,
@@ -29,6 +30,7 @@ from lidarr import lidarr_request
 from metadata import apply_file_extras, ensure_artist_image, tag_audio_file
 from notifications import send_notifications
 from processing import (
+    TrackSkippedException,
     _dir_has_audio,
     automatic_downloads_held,
     download_process,
@@ -58,6 +60,8 @@ from utils import (
 logger = logging.getLogger(__name__)
 
 bp = Blueprint("youtube_import", __name__)
+
+_DEAD_VIDEO_TITLES = ("[Private video]", "[Deleted video]")
 
 
 @bp.route("/import")
@@ -139,14 +143,14 @@ def api_youtube_playlist_info():
         entries = []
         if "entries" in info:
             for i, entry in enumerate((info.get("entries") or [])):
-                if not entry:
+                if not entry or entry.get("title") in _DEAD_VIDEO_TITLES:
                     continue
                 vid_url = entry.get("webpage_url") or entry.get("url", "")
                 if not vid_url and entry.get("id"):
                     vid_url = f"https://www.youtube.com/watch?v={entry['id']}"
                 entries.append({
                     "index": i,
-                    "title": entry.get("title", f"Track {i + 1}"),
+                    "title": entry.get("title") or f"Track {i + 1}",
                     "url": vid_url,
                     "duration": entry.get("duration", 0),
                     "thumbnail": _thumb_from_entry(entry),
@@ -521,7 +525,10 @@ def _watch_playlists_once(config):
     urls = config.get("yt_watch_playlists") or []
     if not urls:
         return
-    seen = models.get_track_download_youtube_urls()
+    seen = {
+        _extract_video_id(url)
+        for url in models.get_track_download_youtube_urls()
+    }
     base = _playlist_write_base(config)
     if not base:
         logger.warning("Playlist watch: no download path configured")
@@ -534,10 +541,13 @@ def _watch_playlists_once(config):
             continue
         for entry in info.get("entries") or []:
             video_id = (entry or {}).get("id") or ""
-            if not re.match(r"^[\w-]{11}$", video_id):
+            if (
+                not re.match(r"^[\w-]{11}$", video_id)
+                or entry.get("title") in _DEAD_VIDEO_TITLES
+            ):
                 continue
             video_url = f"https://www.youtube.com/watch?v={video_id}"
-            if video_url in seen:
+            if video_id in seen:
                 continue
             artist, album, year = explore.album_from_video_title(
                 entry.get("title") or "",
@@ -554,7 +564,7 @@ def _watch_playlists_once(config):
             # the target folder still says this video was imported.
             if _dir_has_audio(target):
                 logger.debug("Playlist watch: %s already on disk", target)
-                seen.add(video_url)
+                seen.add(video_id)
                 continue
             logger.info("Playlist watch: new upload %s — %s", artist, album)
             # Wait quietly for the download slot (the Lidarr queue can keep it
@@ -578,7 +588,7 @@ def _watch_playlists_once(config):
                     playlist_url, year,
                 ) is not False:
                     break
-            seen.add(video_url)
+            seen.add(video_id)
 
 
 def _playlist_watch_loop():
@@ -711,7 +721,7 @@ def _execute_playlist_download(
         download_process["current_track_index"] = 0
         download_process["tracks"] = [
             {
-                "track_title": entry.get("title", f"Track {i + 1}"),
+                "track_title": entry.get("title") or f"Track {i + 1}",
                 "track_number": i + 1,
                 "status": "pending",
                 "youtube_url": entry.get("url", ""),
@@ -779,7 +789,7 @@ def _execute_playlist_download(
                 continue
 
             download_process["current_track_index"] = i
-            track_title = entry.get("title", f"Track {i + 1}")
+            track_title = entry.get("title") or f"Track {i + 1}"
             track_num = i + 1
             youtube_url = entry.get("url", "")
 
@@ -794,6 +804,8 @@ def _execute_playlist_download(
                     state["status"] = "downloading"
                     state["progress_percent"] = d.get("_percent_str", "0%").strip()
                     state["progress_speed"] = d.get("_speed_str", "N/A").strip()
+                    if state.get("skip") or download_process.get("stop"):
+                        raise TrackSkippedException()
 
             temp_file = os.path.join(
                 target_path, f"temp_playlist_{uuid.uuid4().hex[:8]}"
@@ -871,7 +883,7 @@ def _execute_playlist_download(
                     youtube_url=youtube_url, youtube_title=youtube_title,
                     target_path=target_path, track_artist=track_artist, success=False,
                     error_message="Download failed — file not created", file_size=0,
-                    cover_url=thumbnail_url,
+                    cover_url=thumbnail_url, source_url=source_url,
                 )
                 continue
 

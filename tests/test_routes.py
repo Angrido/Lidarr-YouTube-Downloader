@@ -4453,6 +4453,97 @@ class TestImportArtistImage:
         assert called == [(str(target), "Zo killeuh", "Galsen")]
 
 
+class TestUnusablePlaylistEntries:
+    def test_a_track_without_title_does_not_stop_the_import(self, monkeypatch, tmp_path):
+        import youtube_import
+
+        target = tmp_path / "downloads" / "A" / "B"
+        monkeypatch.setattr("utils.DOWNLOAD_DIR", str(tmp_path / "downloads"))
+
+        def fake_dl(candidate, output_path, **kw):
+            with open(output_path + ".mp3", "wb") as f:
+                f.write(b"AUDIO")
+            return {"success": True, "youtube_title": candidate["title"]}
+
+        monkeypatch.setattr(youtube_import, "download_youtube_candidate", fake_dl)
+        monkeypatch.setattr(youtube_import, "tag_audio_file", lambda *a: None)
+        monkeypatch.setattr(youtube_import, "send_notifications", lambda *a, **k: None)
+        youtube_import._execute_playlist_download(
+            "A", "B", [
+                {"url": "https://www.youtube.com/watch?v=aaaaaaaaaaa", "title": None},
+                {"url": "https://www.youtube.com/watch?v=bbbbbbbbbbb", "title": "Two"},
+            ], str(target), {"audio_format": "mp3"}, "", "", "",
+        )
+        assert sorted(os.listdir(target)) == ["01 - Track 1.mp3", "02 - Two.mp3"]
+
+    def test_stopping_an_import_interrupts_the_running_video(self, monkeypatch, tmp_path):
+        import youtube_import
+
+        target = tmp_path / "downloads" / "A" / "B"
+        monkeypatch.setattr("utils.DOWNLOAD_DIR", str(tmp_path / "downloads"))
+        seen = []
+
+        def fake_dl(candidate, output_path, progress_hook=None, skip_check=None):
+            youtube_import.download_process["stop"] = True
+            with pytest.raises(youtube_import.TrackSkippedException):
+                progress_hook({"status": "downloading"})
+            seen.append(candidate["title"])
+            return {"skipped": True}
+
+        monkeypatch.setattr(youtube_import, "download_youtube_candidate", fake_dl)
+        monkeypatch.setattr(youtube_import, "send_notifications", lambda *a, **k: None)
+        youtube_import._execute_playlist_download(
+            "A", "B", [
+                {"url": "https://www.youtube.com/watch?v=aaaaaaaaaaa", "title": "One"},
+                {"url": "https://www.youtube.com/watch?v=bbbbbbbbbbb", "title": "Two"},
+            ], str(target), {"audio_format": "mp3"}, "", "", "",
+        )
+        assert seen == ["One"]
+
+    def test_the_preview_leaves_out_private_and_deleted_videos(self, client, monkeypatch):
+        import youtube_import
+
+        monkeypatch.setattr(youtube_import, "_flat_youtube_info", lambda url, cfg: {
+            "id": "PLx", "title": "Mix", "entries": [
+                {"id": "aaaaaaaaaaa", "title": "[Private video]"},
+                {"id": "bbbbbbbbbbb", "title": "[Deleted video]"},
+                {"id": "ccccccccccc", "title": None},
+                {"id": "ddddddddddd", "title": "Song"},
+            ],
+        })
+        monkeypatch.setattr(youtube_import, "_fetch_ytmusic_album_art", lambda pid: "")
+        resp = client.post("/api/youtube/playlist/info", json={
+            "url": "https://www.youtube.com/playlist?list=PLxxxxxxxxxxx",
+        })
+        assert [e["title"] for e in resp.get_json()["entries"]] == ["Track 3", "Song"]
+
+    def test_the_watch_skips_dead_videos_and_ones_imported_from_youtube_music(
+        self, monkeypatch, tmp_path,
+    ):
+        import models
+        import youtube_import
+
+        monkeypatch.setattr("utils.DOWNLOAD_DIR", str(tmp_path / "downloads"))
+        models.add_track_download(
+            album_id=-1, album_title="Old", artist_name="A", track_title="Old",
+            track_number=1, success=True, error_message="",
+            youtube_url="https://music.youtube.com/watch?v=oldoldold01",
+            youtube_title="", match_score=0, duration_seconds=0,
+            album_path="", lidarr_album_path="", cover_url="",
+        )
+        monkeypatch.setattr(youtube_import, "_flat_youtube_info", lambda url, cfg: {"entries": [
+            {"id": "oldoldold01", "title": "A - Old"},
+            {"id": "aaaaaaaaaaa", "title": "[Private video]"},
+            {"id": "bbbbbbbbbbb", "title": "[Deleted video]"},
+        ]})
+        calls = []
+        monkeypatch.setattr(youtube_import, "_execute_playlist_download", lambda *a: calls.append(a))
+        youtube_import._watch_playlists_once(
+            {"yt_watch_playlists": ["https://www.youtube.com/playlist?list=PLwatch"]},
+        )
+        assert calls == []
+
+
 class TestPlaylistWatch:
     """Issue #96: watched playlists import each new full-album upload once."""
 
