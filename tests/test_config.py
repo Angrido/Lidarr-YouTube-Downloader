@@ -123,6 +123,14 @@ def test_load_config_replaces_bad_bounded_ints_from_file(temp_config):
     assert cfg["stall_timeout_minutes"] == 45
 
 
+def test_bad_bounded_ints_from_env_fall_back_without_a_config_file(temp_config, monkeypatch):
+    monkeypatch.setenv("DAILY_SUMMARY_HOUR", "99")
+    monkeypatch.setenv("AUTO_BACKUP_KEEP", "-3")
+    cfg = config.load_config()
+    assert cfg["daily_summary_hour"] == 9
+    assert cfg["auto_backup_keep"] == 0
+
+
 def test_load_config_ignores_unknown_file_keys(temp_config):
     """Unknown keys in file are not loaded into config."""
     with open(temp_config, "w") as f:

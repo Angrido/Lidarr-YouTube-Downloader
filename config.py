@@ -705,15 +705,6 @@ def load_config():
                         _k, config[_k], env_defaults.get(_k),
                     )
                     config[_k] = env_defaults.get(_k)
-        for _k in _BOUNDED_INT_DEFAULTS:
-            try:
-                config[_k] = coerce_config_value(_k, config[_k])
-            except ValueError:
-                logger.warning(
-                    "Invalid %s=%r in config.json; using %r",
-                    _k, config[_k], _BOUNDED_INT_DEFAULTS[_k],
-                )
-                config[_k] = _BOUNDED_INT_DEFAULTS[_k]
         for _k in BOOL_CONFIG_KEYS:
             try:
                 config[_k] = _parse_bool(config[_k])
@@ -741,6 +732,16 @@ def load_config():
                 config["acoustid_accept_score"], "acoustid_accept_score",
                 env_defaults.get("acoustid_accept_score", 0.98),
             )
+
+    for _k in _BOUNDED_INT_DEFAULTS:
+        try:
+            config[_k] = coerce_config_value(_k, config[_k])
+        except ValueError:
+            logger.warning(
+                "Invalid %s=%r in the configuration; using %r",
+                _k, config[_k], _BOUNDED_INT_DEFAULTS[_k],
+            )
+            config[_k] = _BOUNDED_INT_DEFAULTS[_k]
 
     # Clamp to the 1-5 range the UI offers and the engine enforces, so an
     # out-of-range env/file value can't render the Settings select blank
