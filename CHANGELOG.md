@@ -34,17 +34,31 @@
   longer grows with every new address.
 - Lidarr can no longer grab an album marked *Never download* through the
   download client.
+- **Changing the login asks for the current password**: a browser left
+  signed in, or whoever holds the API key, can no longer replace the
+  username or password or turn the login off. Wrong attempts count toward
+  the sign-in limit.
+- An album or artist name containing `$NAME` or `%(field)s` was expanded by
+  yt-dlp when the file was written, which could put the value of an
+  environment variable in a folder name. Names are now used as they are.
+- A plain Discord message can no longer ping `@everyone` through a name
+  taken from YouTube, and is shortened to Discord's 2000 characters
+  instead of being refused.
 
 ### Added
 - **Account menu**: once signed in, the sidebar (and the avatar in the phone
   top bar) shows who is signed in, with *Sign out* and a shortcut to
   Settings › Security, so logging out no longer means digging through
   Settings.
+- **Choose where manual downloads go**: Settings › Library & metadata ›
+  *Save manual downloads to library* (on by default, or
+  `MANUAL_TO_LIBRARY=false`). Off keeps a track fetched by hand in the
+  download folder.
 
 ### Fixed
 - **Manual downloads reach the library**: a track fetched by hand stayed in
   the download folder when a library folder is set; it is now moved there
-  like an album run does.
+  like an album run does, unless the new setting is off.
 - **An interrupted copy to the library is picked up again**: albums left in
   the download folder by a full or unreachable library were never copied.
   The next run copies them without downloading again, a file is never left
@@ -82,8 +96,9 @@
 - The Library card showed yt-dlp's raw speed ("3.18MiB/s", or "N/A"); it
   now matches the Downloads page.
 - On touch screens the settings search and section pills, accent swatches,
-  queue move buttons, checkboxes and Explore's numbered play buttons reach
-  the 44 px touch target.
+  queue move buttons, checkboxes, switches, the filter chips on Library,
+  Downloads and Logs, the word and event chips in Settings and Explore's numbered play
+  buttons reach the 44 px touch target.
 - Reordering the queue with a malformed body answered HTTP 500; renaming
   the login without a new password skipped the username length limit.
 - **Never download really means never**: excluding an album now also drops
@@ -102,6 +117,25 @@
   seconds and left a partial copy each time; it now cleans up and waits an
   hour. An invalid `auto_backup_keep`, `daily_summary_hour` or
   `stall_timeout_minutes` in config.json falls back to the default.
+- **Stop and Skip work on manual downloads and playlist imports**: a manual
+  download ignored them, and an import went on to the end of the running
+  video. A manual download that waited more than 5 minutes for its turn was
+  dropped without a word; it now shows in Logs.
+- **Playlist imports**: a video without a title stopped the whole import;
+  *[Private video]* and *[Deleted video]* entries are left out, also by the
+  watched playlists, which no longer download again a video already
+  imported from a YouTube Music link.
+- `POST /api/download/stop` clears the queue without leaving the waiting
+  Lidarr grabs *Queued* in Lidarr.
+- A track downloaded again by hand got the number and tags of the first
+  track with the same title on the album (two *Interlude*s, for example).
+- The preview player kept retrying a refused YouTube address for 5 minutes,
+  for example after the VPN changed its IP.
+- An out-of-range `DAILY_SUMMARY_HOUR`, `AUTO_BACKUP_KEEP` or
+  `STALL_TIMEOUT_MINUTES` environment variable falls back to the default
+  also before the first save in Settings.
+- Saving the login in Settings showed *Could not read the login status*
+  although it had worked.
 - **Login**: a username or API key with accented letters (e.g. `lucà`)
   gave an error 500 and the account could never sign in; a `next=/\host`
   link after login could send the browser to another site.

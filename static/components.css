@@ -3403,6 +3403,7 @@ body.has-player .app-main {
     .ui-select { min-height: 44px; }
     .app-topbar .app-brand,
     .app-user-menu .ui-menu-item { min-height: 44px; }
+    .ui-chips { row-gap: 10px; }
     .ui-chip { height: 34px; }
     .ui-segmented > button,
     .ui-segmented > label { min-height: 34px; }
@@ -3415,6 +3416,10 @@ body.has-player .app-main {
         content: "";
         position: absolute;
         inset: -5px 0;
+    }
+    .ui-switch input {
+        inset: -8px 0;
+        height: calc(100% + 16px);
     }
     .ui-check input {
         inset: -11px;

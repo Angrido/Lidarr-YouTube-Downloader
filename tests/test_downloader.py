@@ -796,6 +796,40 @@ class TestDownloadYoutubeCandidate:
         assert os.path.exists(out + ".m4a")
 
 
+class TestOutputTemplate:
+    @pytest.mark.parametrize("folder", [
+        "50%(title)s", "100%% Pure", "$LYD_PROBE", "${LYD_PROBE}", "A$AP", "5% off",
+    ])
+    @pytest.mark.parametrize("suffix", ["", ".%(ext)s"])
+    def test_a_folder_name_is_never_expanded(self, monkeypatch, folder, suffix):
+        import yt_dlp
+        import downloader
+
+        monkeypatch.setenv("LYD_PROBE", "leaked")
+        path = f"/downloads/{folder}/temp_1"
+        with yt_dlp.YoutubeDL({
+            "quiet": True, "outtmpl": downloader._literal_outtmpl(path) + suffix,
+        }) as ydl:
+            name = ydl.prepare_filename({"id": "x", "title": "T", "ext": "m4a"})
+        assert name == path + (".m4a" if suffix else "")
+
+    @patch("downloader.yt_dlp.YoutubeDL")
+    def test_downloads_use_the_literal_path(self, mock_ydl_class, tmp_path):
+        import downloader
+
+        path = str(tmp_path / "50%(title)s" / "temp_1")
+        with patch("downloader._ffmpeg_postprocess_works", return_value=True):
+            downloader.download_youtube_candidate(
+                {"url": "https://www.youtube.com/watch?v=aaaaaaaaaaa",
+                 "title": "T", "score": 1.0}, path,
+            )
+        templates = [
+            c.args[0]["outtmpl"] for c in mock_ydl_class.call_args_list
+            if c.args and "outtmpl" in c.args[0]
+        ]
+        assert templates == [downloader._literal_outtmpl(path)]
+
+
 class TestFfmpegProbe:
     @patch("downloader.subprocess.run")
     def test_probe_broken_when_ffmpeg_returns_error(self, mock_run):

@@ -2,6 +2,7 @@
 
 import json
 import os
+import time
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -514,6 +515,17 @@ class TestQueueRoutes:
         assert [r["album_id"] for r in queue] == [1]
         assert queue[0]["status"] == models.QUEUE_STATUS_DOWNLOADING
         cancel.assert_called_once_with(2)
+
+    @pytest.mark.parametrize("body,cancelled", [(None, [2]), ({"clear_queue": False}, [])])
+    def test_stop_and_clear_drops_the_waiting_lidarr_grabs(self, client, body, cancelled):
+        import models
+
+        models.enqueue_album(1)
+        models.enqueue_album(2)
+        models.set_queue_status(1, models.QUEUE_STATUS_DOWNLOADING)
+        with patch("download_client.cancel_queued") as cancel:
+            assert client.post("/api/download/stop", json=body).status_code == 200
+        assert [c.args[0] for c in cancel.call_args_list] == cancelled
 
     def test_bulk_add_to_queue(self, client):
         resp = client.post(
@@ -1717,6 +1729,25 @@ class TestYoutubeStreamValidation:
         assert b"<script>" not in resp.data
 
 
+def test_a_refused_preview_stream_is_not_served_from_the_cache_again(client, monkeypatch):
+    import app as app_module
+    from utils import rate_limit_store
+
+    rate_limit_store.clear()
+    video = "https://www.youtube.com/watch?v=jNQXAC9IVRw"
+    entry = {
+        "audio_url": "https://rr1.googlevideo.com/audio", "http_headers": {},
+        "ts": time.time(),
+    }
+    monkeypatch.setitem(app_module._audio_stream_cache, video, entry)
+    upstream = MagicMock(headers={"Content-Type": "text/html"}, status_code=403)
+    with patch("requests.get", return_value=upstream):
+        resp = client.get("/api/youtube/stream?url=jNQXAC9IVRw")
+    assert resp.status_code == 502
+    assert resp.mimetype == "text/plain"
+    assert video not in app_module._audio_stream_cache
+
+
 class TestSafeStreamUrl:
     """Tests for _is_safe_stream_url CDN allowlist."""
 
@@ -2762,7 +2793,8 @@ def manual_album(monkeypatch, tmp_path):
     monkeypatch.setattr(manual_download, "lidarr_request", lambda *a, **k: [])
     monkeypatch.setattr(manual_download, "send_notifications", lambda *a, **k: None)
 
-    def run():
+    def run(**settings):
+        config.update(settings)
         target, bases, library = manual_download._build_album_paths(album, config)
         manual_download._execute_manual_dl_with_progress(
             youtube_url="https://www.youtube.com/watch?v=abcdefghijk",
@@ -2785,6 +2817,17 @@ def test_manual_track_lands_in_the_library(manual_album):
     assert models.get_track_downloads_for_album(5)[0]["lidarr_album_path"] == str(library)
 
 
+def test_manual_track_stays_in_downloads_when_the_setting_is_off(manual_album):
+    import models
+
+    downloads, library = manual_album(manual_to_library=False)
+    row = models.get_track_downloads_for_album(5)[0]
+    assert row["lidarr_album_path"] == ""
+    assert sorted(os.listdir(row["album_path"])) == ["01 - Song.mp3", "01 - Song.xml"]
+    assert row["album_path"].startswith(str(downloads))
+    assert not library.exists()
+
+
 def test_manual_track_stays_when_the_library_copy_fails(manual_album, monkeypatch):
     import manual_download
     import models
@@ -2797,6 +2840,49 @@ def test_manual_track_stays_when_the_library_copy_fails(manual_album, monkeypatc
     row = models.get_track_downloads_for_album(5)[0]
     assert row["lidarr_album_path"] == ""
     assert os.path.exists(os.path.join(row["album_path"], "01 - Song.mp3"))
+
+
+@pytest.mark.parametrize("flag", ["skip", "stop"])
+def test_a_manual_download_can_be_stopped(manual_album, monkeypatch, flag):
+    import manual_download
+    import models
+
+    def fake_dl(candidate, output_path, progress_hook=None, skip_check=None):
+        assert not skip_check()
+        progress_hook({"status": "downloading"})
+        state = manual_download.download_process
+        (state["tracks"][0] if flag == "skip" else state)[flag] = True
+        with pytest.raises(manual_download.TrackSkippedException):
+            progress_hook({"status": "downloading"})
+        return {"skipped": True} if skip_check() else {"success": True}
+
+    monkeypatch.setattr(manual_download, "download_youtube_candidate", fake_dl)
+    manual_album()
+    assert models.get_track_downloads_for_album(5) == []
+    assert models.get_logs(log_type="track_failure")["items"] == []
+
+
+def test_a_manual_download_that_never_gets_a_turn_is_logged(manual_album, monkeypatch):
+    import manual_download
+    import models
+
+    monkeypatch.setattr(manual_download.time, "sleep", lambda s: None)
+    monkeypatch.setitem(manual_download.download_process, "active", True)
+    manual_album()
+    entry = models.get_logs(log_type="track_failure")["items"][0]
+    assert "another download was still running" in entry["details"]
+
+
+def test_manual_retry_tags_the_right_one_of_two_tracks_with_one_title():
+    import manual_download
+
+    album = {"tracks": [
+        {"title": "Interlude", "trackNumber": "3", "id": 1},
+        {"title": "Interlude", "trackNumber": "9", "id": 2},
+        {"title": None, "trackNumber": "4", "id": 3},
+    ]}
+    pick = lambda num: manual_download._resolve_track_info("interlude", num, album, 5)["id"]
+    assert (pick(3), pick(9), pick(12)) == (1, 2, 1)
 
 
 def test_a_failed_manual_track_is_logged(manual_album, monkeypatch):
@@ -4439,6 +4525,97 @@ class TestImportArtistImage:
             str(target), {"audio_format": "mp3"},
         )
         assert called == [(str(target), "Zo killeuh", "Galsen")]
+
+
+class TestUnusablePlaylistEntries:
+    def test_a_track_without_title_does_not_stop_the_import(self, monkeypatch, tmp_path):
+        import youtube_import
+
+        target = tmp_path / "downloads" / "A" / "B"
+        monkeypatch.setattr("utils.DOWNLOAD_DIR", str(tmp_path / "downloads"))
+
+        def fake_dl(candidate, output_path, **kw):
+            with open(output_path + ".mp3", "wb") as f:
+                f.write(b"AUDIO")
+            return {"success": True, "youtube_title": candidate["title"]}
+
+        monkeypatch.setattr(youtube_import, "download_youtube_candidate", fake_dl)
+        monkeypatch.setattr(youtube_import, "tag_audio_file", lambda *a: None)
+        monkeypatch.setattr(youtube_import, "send_notifications", lambda *a, **k: None)
+        youtube_import._execute_playlist_download(
+            "A", "B", [
+                {"url": "https://www.youtube.com/watch?v=aaaaaaaaaaa", "title": None},
+                {"url": "https://www.youtube.com/watch?v=bbbbbbbbbbb", "title": "Two"},
+            ], str(target), {"audio_format": "mp3"}, "", "", "",
+        )
+        assert sorted(os.listdir(target)) == ["01 - Track 1.mp3", "02 - Two.mp3"]
+
+    def test_stopping_an_import_interrupts_the_running_video(self, monkeypatch, tmp_path):
+        import youtube_import
+
+        target = tmp_path / "downloads" / "A" / "B"
+        monkeypatch.setattr("utils.DOWNLOAD_DIR", str(tmp_path / "downloads"))
+        seen = []
+
+        def fake_dl(candidate, output_path, progress_hook=None, skip_check=None):
+            youtube_import.download_process["stop"] = True
+            with pytest.raises(youtube_import.TrackSkippedException):
+                progress_hook({"status": "downloading"})
+            seen.append(candidate["title"])
+            return {"skipped": True}
+
+        monkeypatch.setattr(youtube_import, "download_youtube_candidate", fake_dl)
+        monkeypatch.setattr(youtube_import, "send_notifications", lambda *a, **k: None)
+        youtube_import._execute_playlist_download(
+            "A", "B", [
+                {"url": "https://www.youtube.com/watch?v=aaaaaaaaaaa", "title": "One"},
+                {"url": "https://www.youtube.com/watch?v=bbbbbbbbbbb", "title": "Two"},
+            ], str(target), {"audio_format": "mp3"}, "", "", "",
+        )
+        assert seen == ["One"]
+
+    def test_the_preview_leaves_out_private_and_deleted_videos(self, client, monkeypatch):
+        import youtube_import
+
+        monkeypatch.setattr(youtube_import, "_flat_youtube_info", lambda url, cfg: {
+            "id": "PLx", "title": "Mix", "entries": [
+                {"id": "aaaaaaaaaaa", "title": "[Private video]"},
+                {"id": "bbbbbbbbbbb", "title": "[Deleted video]"},
+                {"id": "ccccccccccc", "title": None},
+                {"id": "ddddddddddd", "title": "Song"},
+            ],
+        })
+        monkeypatch.setattr(youtube_import, "_fetch_ytmusic_album_art", lambda pid: "")
+        resp = client.post("/api/youtube/playlist/info", json={
+            "url": "https://www.youtube.com/playlist?list=PLxxxxxxxxxxx",
+        })
+        assert [e["title"] for e in resp.get_json()["entries"]] == ["Track 3", "Song"]
+
+    def test_the_watch_skips_dead_videos_and_ones_imported_from_youtube_music(
+        self, monkeypatch, tmp_path,
+    ):
+        import models
+        import youtube_import
+
+        monkeypatch.setattr("utils.DOWNLOAD_DIR", str(tmp_path / "downloads"))
+        models.add_track_download(
+            album_id=-1, album_title="Old", artist_name="A", track_title="Old",
+            track_number=1, success=True, error_message="",
+            youtube_url="https://music.youtube.com/watch?v=oldoldold01",
+            youtube_title="", match_score=0, duration_seconds=0,
+            album_path="", lidarr_album_path="", cover_url="",
+        )
+        monkeypatch.setattr(youtube_import, "_flat_youtube_info", lambda url, cfg: {"entries": [
+            {"id": "oldoldold01", "title": "A - Old"},
+            {"id": "aaaaaaaaaaa", "title": "[Private video]"},
+            {"id": "bbbbbbbbbbb", "title": "[Deleted video]"},
+        ]})
+        calls = []
+        monkeypatch.setattr(youtube_import, "_execute_playlist_download", lambda *a: calls.append(a))
+        youtube_import._watch_playlists_once(
+            {"yt_watch_playlists": ["https://www.youtube.com/playlist?list=PLwatch"]},
+        )
+        assert calls == []
 
 
 class TestPlaylistWatch:

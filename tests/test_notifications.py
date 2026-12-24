@@ -145,6 +145,18 @@ def test_send_discord_sends_plain_message(
 
 @patch("notifications.requests.post")
 @patch("notifications.load_config")
+def test_discord_text_never_pings_and_fits_the_limit(
+    mock_cfg, mock_post, mock_config
+):
+    mock_cfg.return_value = mock_config
+    notifications.send_discord("@everyone " + "x" * 3000, log_type="album_error")
+    payload = mock_post.call_args.kwargs["json"]
+    assert payload["allowed_mentions"] == {"parse": []}
+    assert len(payload["content"]) == 2000
+
+
+@patch("notifications.requests.post")
+@patch("notifications.load_config")
 def test_send_discord_sends_embed(mock_cfg, mock_post, mock_config):
     mock_cfg.return_value = mock_config
     embed = {

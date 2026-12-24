@@ -31,10 +31,10 @@ def client(tmp_path, monkeypatch):
     rate_limit_store.clear()
 
 
-def _enable(client, username="lucio", password="secret-pass"):
-    resp = client.post(
-        "/api/auth/setup", json={"username": username, "password": password},
-    )
+def _enable(client, username="lucio", password="secret-pass", current=""):
+    resp = client.post("/api/auth/setup", json={
+        "username": username, "password": password, "current_password": current,
+    })
     assert resp.status_code == 200, resp.get_json()
     return resp
 
@@ -185,7 +185,9 @@ class TestLoginFlow:
     def test_update_username_without_password_keeps_hash(self, client, tmp_path):
         _enable(client)
         before = json.loads((tmp_path / "config.json").read_text())["auth_password_hash"]
-        resp = client.post("/api/auth/setup", json={"username": "other", "password": ""})
+        resp = client.post("/api/auth/setup", json={
+            "username": "other", "password": "", "current_password": "secret-pass",
+        })
         assert resp.status_code == 200
         saved = json.loads((tmp_path / "config.json").read_text())
         assert saved["auth_username"] == "other"
@@ -204,14 +206,85 @@ class TestLoginFlow:
         other = _fresh(client)
         other.post("/api/auth/login", json={"username": "lucio", "password": "secret-pass"})
         assert other.get("/api/stats").status_code == 200
-        _enable(client, password="a-new-password")
+        _enable(client, password="a-new-password", current="secret-pass")
         assert client.get("/api/stats").status_code == 200
         assert other.get("/api/stats").status_code == 401
 
     def test_disable(self, client):
         _enable(client)
-        assert client.post("/api/auth/disable").status_code == 200
+        for body, status in (
+            (None, 400), ({}, 400), ({"current_password": "wrong-pass"}, 403),
+        ):
+            assert client.post("/api/auth/disable", json=body).status_code == status
+            assert _fresh(client).get("/api/stats").status_code == 401
+        resp = client.post(
+            "/api/auth/disable", json={"current_password": "secret-pass"},
+        )
+        assert resp.status_code == 200
         assert _fresh(client).get("/api/stats").status_code == 200
+
+    @pytest.mark.parametrize("current,status", [("", 400), ("wrong-pass", 403)])
+    @pytest.mark.parametrize("new", [
+        {"username": "lucio", "password": "a-new-password"},
+        {"username": "other", "password": ""},
+    ])
+    def test_changing_the_login_needs_the_current_password(
+        self, client, tmp_path, new, current, status,
+    ):
+        _enable(client)
+        before = (tmp_path / "config.json").read_text()
+        resp = client.post(
+            "/api/auth/setup", json={**new, "current_password": current},
+        )
+        assert resp.status_code == status
+        assert resp.get_json()["field"] == "current_password"
+        assert "X-Login-Required" not in resp.headers
+        assert (tmp_path / "config.json").read_text() == before
+        assert client.get("/api/stats").status_code == 200
+
+    def test_the_api_key_alone_cannot_change_the_password(self, client):
+        _enable(client)
+        key = client.get("/api/auth/status").get_json()["api_key"]
+        resp = _fresh(client).post(
+            "/api/auth/setup", headers={"X-Api-Key": key},
+            json={"username": "lucio", "password": "a-new-password"},
+        )
+        assert resp.status_code == 400
+
+    def test_a_first_run_that_lost_the_race_cannot_replace_the_login(
+        self, client, monkeypatch,
+    ):
+        import auth
+
+        _enable(client)
+        real = auth.auth_settings
+        monkeypatch.setattr(
+            auth, "auth_settings",
+            lambda cfg=None: real(cfg) if cfg else {**real(), "enabled": False},
+        )
+        with client.application.test_request_context(
+            "/api/auth/setup", method="POST",
+            json={"username": "intruder", "password": "a-new-password"},
+        ):
+            _, status = auth.api_auth_setup()
+        assert status == 400
+        assert real()["username"] == "lucio"
+
+    def test_current_password_guesses_are_rate_limited(self, client, monkeypatch):
+        import auth
+
+        _enable(client)
+        limits = []
+        monkeypatch.setattr(
+            auth, "check_rate_limit",
+            lambda key, store, window, max_requests:
+                limits.append((key.split(":")[0], window, max_requests)) or True,
+        )
+        client.post("/api/auth/setup", json={
+            "username": "lucio", "password": "a-new-password",
+            "current_password": "wrong-pass",
+        })
+        assert ("login", 60, 8) in limits
 
     def test_login_rate_limited(self, client):
         _enable(client)

@@ -1290,6 +1290,13 @@ def api_download(album_id):
     return jsonify({"success": False, "message": "Already in queue or downloading"})
 
 
+def _queued_album_ids():
+    return [
+        row["album_id"] for row in models.get_queue()
+        if row["status"] == models.QUEUE_STATUS_QUEUED
+    ]
+
+
 @app.route("/api/download/stop", methods=["POST"])
 def api_download_stop():
     client_ip = request.remote_addr or "unknown"
@@ -1305,7 +1312,10 @@ def api_download_stop():
                 {"success": False, "message": "clear_queue must be a boolean"}
             ), 400
         clear_queue = body["clear_queue"]
+    queued = _queued_album_ids() if clear_queue else []
     stop_download(clear_queue=clear_queue)
+    for album_id in queued:
+        download_client.cancel_queued(album_id)
     return jsonify({"success": True})
 
 
@@ -1574,10 +1584,7 @@ def api_remove_from_queue(album_id):
 
 @app.route("/api/download/queue/clear", methods=["POST"])
 def api_clear_queue():
-    queued = [
-        row["album_id"] for row in models.get_queue()
-        if row["status"] == models.QUEUE_STATUS_QUEUED
-    ]
+    queued = _queued_album_ids()
     models.clear_queue(include_active=False)
     for album_id in queued:
         download_client.cancel_queued(album_id)
@@ -2129,7 +2136,12 @@ def api_youtube_stream():
             return _text_error("Could not load this video for preview", 500)
 
     range_header = request.headers.get("Range")
-    return _proxy_audio_stream(audio_url, http_headers, range_header)
+    response = app.make_response(
+        _proxy_audio_stream(audio_url, http_headers, range_header),
+    )
+    if response.status_code >= 400:
+        _audio_stream_cache.pop(url, None)
+    return response
 
 
 def _proxy_audio_stream(sanitized_url, http_headers, range_header):
@@ -2151,6 +2163,10 @@ def _proxy_audio_stream(sanitized_url, http_headers, range_header):
             timeout=30,
             proxies=vpn.requests_proxies(),
         )
+        if upstream.status_code >= 400:
+            upstream.close()
+            logger.warning("Stream proxy: YouTube answered HTTP %d", upstream.status_code)
+            return _text_error("Stream unavailable", 502)
         resp_headers = {
             "Content-Type": upstream.headers.get("Content-Type", "audio/webm"),
             "Accept-Ranges": "bytes",
