@@ -15,6 +15,7 @@ logger = logging.getLogger(__name__)
 _MD2_SPECIALS = "\\_*[]()~`>#+-=|{}.!"
 _TELEGRAM_CAPTION_LIMIT = 1024
 _TELEGRAM_TEXT_LIMIT = 4096
+_DISCORD_CONTENT_LIMIT = 2000
 _NTFY_PRIORITIES = {"min": 1, "low": 2, "default": 3, "high": 4, "urgent": 5, "max": 5}
 
 
@@ -187,7 +188,7 @@ def send_discord(message, log_type=None, embed_data=None):
         if log_type not in allowed_types:
             return
     try:
-        payload = {}
+        payload = {"allowed_mentions": {"parse": []}}
         if embed_data:
             embed = {
                 "title": embed_data.get("title", ""),
@@ -202,7 +203,9 @@ def send_discord(message, log_type=None, embed_data=None):
                 embed["url"] = embed_data["url"]
             payload["embeds"] = [embed]
         else:
-            payload["content"] = message
+            payload["content"] = _truncate_caption(
+                message, _DISCORD_CONTENT_LIMIT,
+            )
         response = requests.post(webhook_url, json=payload, timeout=10)
         if response.status_code >= 300:
             logger.warning(
