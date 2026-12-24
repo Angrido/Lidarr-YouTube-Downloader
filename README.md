@@ -242,6 +242,8 @@ docker compose up -d
 | `AUTH_USERNAME` / `AUTH_PASSWORD` | `admin` / `…` | Optional: use this login instead of the one created in the web UI |
 | `AUTH_REQUIRED` | `false` | Login is required: on first visit the app asks you to create a username and password. Set `false` only when a reverse proxy in front already authenticates every request. |
 
+Changing the login in Settings › Security asks for the current password. If you forgot it, set `AUTH_USERNAME` and `AUTH_PASSWORD`, or remove the `auth_password_hash` entry from `config.json`: the app then asks you to create a new login.
+
 Audio format and quality, parallel tracks, match threshold, forbidden words, scheduler, notifications (Telegram, Discord, ntfy, Apprise), the Lidarr tag for downloaded artists, the login, AcoustID and yt-dlp tuning are all set in **Settings**. Explore's default region and language come from `EXPLORE_COUNTRY` (default `IT`) and `EXPLORE_LANGUAGE` (default `en`); the chart country can also be switched right on the Explore page.
 
 <details>

@@ -287,6 +287,45 @@ def _username_error(username):
     return None
 
 
+class _CurrentPasswordError(Exception):
+    def __init__(self, message, status):
+        super().__init__(message)
+        self.status = status
+
+
+def _require_current_password(cfg, current):
+    if not auth_settings(cfg)["enabled"]:
+        return
+    if not current:
+        raise _CurrentPasswordError("Enter the current password.", 400)
+    if not _password_ok(cfg["auth_username"], current, cfg):
+        raise _CurrentPasswordError("The current password is wrong.", 403)
+
+
+def _save_login(mutate, current):
+    client_ip = request.remote_addr or "unknown"
+    if auth_settings()["enabled"] and not check_rate_limit(
+        f"login:{client_ip}", rate_limit_store, window=60, max_requests=8,
+    ):
+        return jsonify({
+            "success": False, "message": "Too many attempts, wait a minute",
+        }), 429
+
+    def guarded(cfg):
+        _require_current_password(cfg, current)
+        mutate(cfg)
+
+    try:
+        update_config(guarded)
+    except _CurrentPasswordError as e:
+        if e.status == 403:
+            logger.warning("Wrong current password from %s", client_ip)
+        return jsonify({
+            "success": False, "message": str(e), "field": "current_password",
+        }), e.status
+    return None
+
+
 def _validate_credentials(username, password):
     error = _username_error(username)
     if error:
@@ -329,7 +368,9 @@ def api_auth_setup():
         if not cfg.get("auth_api_key"):
             cfg["auth_api_key"] = secrets.token_hex(16)
 
-    update_config(mutate)
+    refused = _save_login(mutate, _str_field(data, "current_password") or "")
+    if refused:
+        return refused
     _start_session(username)
     session.permanent = True
     logger.info("Login enabled for '%s'", username)
@@ -352,7 +393,11 @@ def api_auth_disable():
     def mutate(cfg):
         cfg["auth_enabled"] = False
 
-    update_config(mutate)
+    refused = _save_login(
+        mutate, _str_field(_json_object(), "current_password") or "",
+    )
+    if refused:
+        return refused
     logger.info("Login disabled")
     return jsonify({"success": True})
 

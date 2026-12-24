@@ -1366,7 +1366,7 @@ SABnzbd client   → URL Base:  /api/sabnzbd/</pre>
                     <section class="settings-section" id="sec-security" aria-labelledby="sec-security-title" data-section>
                         <div class="settings-section-head">
                             <h2 class="settings-section-title" id="sec-security-title" tabindex="-1">Security</h2>
-                            <p class="section-desc">Optional sign-in, for when the app can be reached by people other than you. These changes apply right away.</p>
+                            <p class="section-desc">The username and password that protect this app. These changes apply right away.</p>
                         </div>
                         <div class="settings-group">
                             <p class="ui-group-title">Login</p>
@@ -1381,13 +1381,16 @@ SABnzbd client   → URL Base:  /api/sabnzbd/</pre>
                                         <button type="button" class="ui-btn ui-btn-secondary ui-btn-sm" id="authLogoutBtn" onclick="authLogout()" hidden>{{ ico('power') }}<span>Sign out</span></button>
                                     </div>
                                 </div>
-                                {% call stack_row('authUsername', 'Username', 'The name to sign in with.', 'user', 'info') %}
+                                {% call stack_row('authUsername', 'Username', 'The name to sign in with.', 'user', 'info', err=true) %}
                                 <input type="text" class="ui-input" id="authUsername" maxlength="64" autocomplete="username" autocapitalize="none" spellcheck="false" aria-describedby="authUsername-desc">
                                 {% endcall %}
-                                {% call stack_row('authPassword', 'Password', 'At least 8 characters. When login is already on, leave it empty to keep the current password.', 'key', 'gray') %}
+                                {% call stack_row('authCurrentPassword', 'Current password', 'Needed to change the username or password, or to turn login off.', 'key', 'warning', err=true) %}
+                                <input type="password" class="ui-input" id="authCurrentPassword" autocomplete="current-password" aria-describedby="authCurrentPassword-desc" disabled>
+                                {% endcall %}
+                                {% call stack_row('authPassword', 'New password', 'At least 8 characters. When login is already on, leave it empty to keep the current password.', 'key', 'gray', err=true) %}
                                 <input type="password" class="ui-input" id="authPassword" autocomplete="new-password" aria-describedby="authPassword-desc">
                                 {% endcall %}
-                                {% call stack_row('authPasswordConfirm', 'Repeat password', '', 'key', 'gray') %}
+                                {% call stack_row('authPasswordConfirm', 'Repeat new password', '', 'key', 'gray', err=true) %}
                                 <input type="password" class="ui-input" id="authPasswordConfirm" autocomplete="new-password">
                                 {% endcall %}
                                 {% call inline_row('authActions', 'Apply', 'Lidarr&#39;s Newznab / SABnzbd calls and <code>/api/health</code> keep working without a login.', 'unlock', 'gray', label_for=false, wrap=true) %}
@@ -1926,6 +1929,8 @@ SABnzbd client   → URL Base:  /api/sabnzbd/</pre>
                 const id = e.target && e.target.id;
                 if (id && VALIDATORS[id]) {
                     if (e.type !== 'input' || e.target.getAttribute('aria-invalid') === 'true') validateField(id);
+                } else if (AUTH_FIELDS.includes(id)) {
+                    setFieldError(e.target, '');
                 }
                 updateSaveBar();
             };
@@ -2701,6 +2706,7 @@ SABnzbd client   → URL Base:  /api/sabnzbd/</pre>
             $('authDisableBtn').hidden = !st.enabled || fromEnv || !!st.required;
             $('authSaveLabel').textContent = st.enabled ? 'Update login' : 'Turn on login';
             ['authUsername', 'authPassword', 'authPasswordConfirm', 'authSaveBtn'].forEach((id) => { $(id).disabled = fromEnv; });
+            $('authCurrentPassword').disabled = fromEnv || !st.enabled;
             if (!$('authUsername').value) $('authUsername').value = st.username || '';
             $('authApiKey').value = st.api_key || '';
             $('authApiKeyBtn').disabled = !st.enabled;
@@ -2714,39 +2720,52 @@ SABnzbd client   → URL Base:  /api/sabnzbd/</pre>
             }
         }
 
+        const AUTH_FIELDS = ['authUsername', 'authCurrentPassword', 'authPassword', 'authPasswordConfirm'];
+
+        function authFail(id, message) {
+            setFieldError($(id), message);
+            $(id).focus();
+        }
+
+        function clearAuthErrors() {
+            AUTH_FIELDS.forEach((id) => setFieldError($(id), ''));
+        }
+
+        function clearAuthPasswords() {
+            AUTH_FIELDS.slice(1).forEach((id) => { $(id).value = ''; });
+        }
+
+        function authRequestFailed(prefix, e) {
+            if (e.data && e.data.field === 'current_password') authFail('authCurrentPassword', e.message);
+            else toast(prefix + e.message, 'error');
+        }
+
         async function authSave() {
+            clearAuthErrors();
             const username = $('authUsername').value.trim();
             const password = $('authPassword').value;
             const enabled = !!(_auth && _auth.enabled);
-            if (!username) {
-                toast('Enter a username.', 'error');
-                $('authUsername').focus();
-                return;
-            }
-            if ((!enabled || password) && password.length < 8) {
-                toast('The password needs at least 8 characters.', 'error');
-                $('authPassword').focus();
-                return;
-            }
-            if (password !== $('authPasswordConfirm').value) {
-                toast('The two passwords are different.', 'error');
-                $('authPasswordConfirm').focus();
-                return;
-            }
+            const current = $('authCurrentPassword').value;
+            if (!username) return authFail('authUsername', 'Enter a username.');
+            if (enabled && !current) return authFail('authCurrentPassword', 'Enter the current password.');
+            if ((!enabled || password) && password.length < 8) return authFail('authPassword', 'The password needs at least 8 characters.');
+            if (password !== $('authPasswordConfirm').value) return authFail('authPasswordConfirm', 'The two passwords are different.');
             await UI.guard($('authSaveBtn'), async () => {
                 try {
-                    await UI.fetchJSON('/api/auth/setup', { method: 'POST', body: { username: username, password: password } });
-                    $('authPassword').value = '';
-                    $('authPasswordConfirm').value = '';
+                    await UI.fetchJSON('/api/auth/setup', { method: 'POST', body: { username: username, password: password, current_password: current } });
+                    clearAuthPasswords();
                     toast(enabled ? 'Login updated.' : 'Login is on. You are signed in on this browser.', 'success');
-                    await loadAuthStatus();
                 } catch (e) {
-                    toast('Login not saved: ' + e.message, 'error');
+                    authRequestFailed('Login not saved: ', e);
                 }
             }, 'Saving…');
+            await loadAuthStatus();
         }
 
         async function authDisable() {
+            clearAuthErrors();
+            const current = $('authCurrentPassword').value;
+            if (!current) return authFail('authCurrentPassword', 'Enter the current password.');
             const ok = await UI.confirm({
                 title: 'Turn off login?',
                 message: 'Anyone who can reach this page will be able to use the app again.',
@@ -2756,11 +2775,12 @@ SABnzbd client   → URL Base:  /api/sabnzbd/</pre>
             if (!ok) return;
             await UI.guard($('authDisableBtn'), async () => {
                 try {
-                    await UI.fetchJSON('/api/auth/disable', { method: 'POST' });
+                    await UI.fetchJSON('/api/auth/disable', { method: 'POST', body: { current_password: current } });
+                    clearAuthPasswords();
                     toast('Login is off.', 'success');
                     await loadAuthStatus();
                 } catch (e) {
-                    toast('Could not turn off login: ' + e.message, 'error');
+                    authRequestFailed('Could not turn off login: ', e);
                 }
             }, 'Turning off…');
         }
