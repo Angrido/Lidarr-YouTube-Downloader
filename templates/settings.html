@@ -530,6 +530,16 @@
             height: 14px;
         }
 
+        @media (max-width: 720px), (pointer: coarse) {
+            .check-chips {
+                row-gap: var(--sp-3);
+            }
+            .check-chip input {
+                inset: -6px 0;
+                height: calc(100% + 12px);
+            }
+        }
+
         .check-chip:hover span {
             background: var(--fill-2);
             color: var(--text-1);

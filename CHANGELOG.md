@@ -96,8 +96,9 @@
 - The Library card showed yt-dlp's raw speed ("3.18MiB/s", or "N/A"); it
   now matches the Downloads page.
 - On touch screens the settings search and section pills, accent swatches,
-  queue move buttons, checkboxes and Explore's numbered play buttons reach
-  the 44 px touch target.
+  queue move buttons, checkboxes, switches, the filter chips on Library,
+  Downloads and Logs, the word and event chips in Settings and Explore's numbered play
+  buttons reach the 44 px touch target.
 - Reordering the queue with a malformed body answered HTTP 500; renaming
   the login without a new password skipped the username length limit.
 - **Never download really means never**: excluding an album now also drops
