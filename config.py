@@ -75,7 +75,7 @@ ALLOWED_CONFIG_KEYS = {
     "download_client_enabled", "download_client_api_key",
     "download_client_category", "download_client_concurrent_albums",
     "yt_po_token", "audio_normalize", "yt_pot_provider_url",
-    "playlist_to_library", "queue_paused",
+    "playlist_to_library", "manual_to_library", "queue_paused",
     "vpn_proxy_url", "gluetun_control_url", "gluetun_api_key",
     "vpn_rotate_every_albums", "vpn_rotate_on_block",
     "stall_timeout_minutes", "yt_rate_limit_kbs",
@@ -152,7 +152,7 @@ BOOL_CONFIG_KEYS = frozenset({
     "audio_normalize", "save_lyrics", "apply_replaygain", "discord_enabled",
     "ntfy_enabled", "acoustid_enabled", "lidarr_rename_after_import",
     "save_cover_art_file", "download_client_enabled", "playlist_to_library",
-    "queue_paused", "apprise_enabled", "vpn_rotate_on_block",
+    "manual_to_library", "queue_paused", "apprise_enabled", "vpn_rotate_on_block",
     "dedupe_cross_album", "sync_partial_albums",
 })
 
@@ -621,6 +621,7 @@ def _env_config():
         # files land where Jellyfin/Lidarr look instead of only the download
         # folder. Default false keeps the legacy download-folder-only flow.
         "playlist_to_library": _env_bool("PLAYLIST_TO_LIBRARY", False),
+        "manual_to_library": _env_bool("MANUAL_TO_LIBRARY", True),
         "queue_paused": False,
         "dedupe_mode": "log",
         "dedupe_same_album": "skip",

@@ -2762,7 +2762,8 @@ def manual_album(monkeypatch, tmp_path):
     monkeypatch.setattr(manual_download, "lidarr_request", lambda *a, **k: [])
     monkeypatch.setattr(manual_download, "send_notifications", lambda *a, **k: None)
 
-    def run():
+    def run(**settings):
+        config.update(settings)
         target, bases, library = manual_download._build_album_paths(album, config)
         manual_download._execute_manual_dl_with_progress(
             youtube_url="https://www.youtube.com/watch?v=abcdefghijk",
@@ -2783,6 +2784,17 @@ def test_manual_track_lands_in_the_library(manual_album):
     assert sorted(os.listdir(library)) == ["01 - Song.mp3", "01 - Song.xml"]
     assert os.listdir(downloads) == []
     assert models.get_track_downloads_for_album(5)[0]["lidarr_album_path"] == str(library)
+
+
+def test_manual_track_stays_in_downloads_when_the_setting_is_off(manual_album):
+    import models
+
+    downloads, library = manual_album(manual_to_library=False)
+    row = models.get_track_downloads_for_album(5)[0]
+    assert row["lidarr_album_path"] == ""
+    assert sorted(os.listdir(row["album_path"])) == ["01 - Song.mp3", "01 - Song.xml"]
+    assert row["album_path"].startswith(str(downloads))
+    assert not library.exists()
 
 
 def test_manual_track_stays_when_the_library_copy_fails(manual_album, monkeypatch):

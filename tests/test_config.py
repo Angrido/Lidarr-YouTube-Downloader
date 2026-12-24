@@ -287,6 +287,12 @@ def test_playlist_to_library_from_file(temp_config):
     assert config.load_config()["playlist_to_library"] is True
 
 
+def test_manual_to_library_is_on_unless_turned_off(temp_config):
+    assert config.load_config()["manual_to_library"] is True
+    config.update_config(lambda cfg: cfg.update(manual_to_library=False))
+    assert config.load_config()["manual_to_library"] is False
+
+
 def test_playlist_to_library_in_allowed_keys():
     assert "playlist_to_library" in config.ALLOWED_CONFIG_KEYS
 

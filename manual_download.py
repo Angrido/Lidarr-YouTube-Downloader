@@ -704,6 +704,8 @@ def _move_track_to_library(final_file, library_folder, config):
         os.path.realpath(library_folder) == os.path.realpath(folder)
     ):
         return True
+    if not config.get("manual_to_library", True):
+        return False
     stem = glob.escape(os.path.splitext(final_file)[0])
     files = glob.glob(f"{stem}.*")
     try:

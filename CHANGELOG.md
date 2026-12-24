@@ -40,6 +40,10 @@
   top bar) shows who is signed in, with *Sign out* and a shortcut to
   Settings › Security, so logging out no longer means digging through
   Settings.
+- **Choose where manual downloads go**: Settings › Library & metadata ›
+  *Save manual downloads to library* (on by default, or
+  `MANUAL_TO_LIBRARY=false`). Off keeps a track fetched by hand in the
+  download folder.
 
 ### Fixed
 - **Manual downloads reach the library**: a track fetched by hand stayed in
