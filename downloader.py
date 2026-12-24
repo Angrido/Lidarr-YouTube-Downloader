@@ -494,6 +494,11 @@ def _build_common_opts(player_client=None):
 
 MAX_CANDIDATES = 10
 
+
+def _literal_outtmpl(path):
+    return path.replace("%", "%%").replace("$", "%(_|$)s")
+
+
 _ffmpeg_pp_state = None
 # Set when a real download's conversion failed. That is proof, unlike the
 # probe's approximation, so Re-check must not be able to clear it.
@@ -2049,7 +2054,7 @@ def _download_raw_audio(
                 pass
         opts = {
             **_build_common_opts(player_client=pc),
-            "outtmpl": output_path + ".%(ext)s",
+            "outtmpl": _literal_outtmpl(output_path) + ".%(ext)s",
             "format": selector,
             # Disable yt-dlp's automatic FFmpegFixup* postprocessors — they
             # would invoke the same broken ffmpeg we are trying to avoid.
@@ -2220,7 +2225,7 @@ def download_youtube_candidate(
                     return {"skipped": True}
                 ydl_opts_download = {
                     **_build_common_opts(player_client=pc),
-                    "outtmpl": output_path,
+                    "outtmpl": _literal_outtmpl(output_path),
                 }
                 cookies_used = cookies_used or bool(
                     ydl_opts_download.get("cookiefile")
