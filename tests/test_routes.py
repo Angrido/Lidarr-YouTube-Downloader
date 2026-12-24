@@ -2,6 +2,7 @@
 
 import json
 import os
+import time
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -514,6 +515,17 @@ class TestQueueRoutes:
         assert [r["album_id"] for r in queue] == [1]
         assert queue[0]["status"] == models.QUEUE_STATUS_DOWNLOADING
         cancel.assert_called_once_with(2)
+
+    @pytest.mark.parametrize("body,cancelled", [(None, [2]), ({"clear_queue": False}, [])])
+    def test_stop_and_clear_drops_the_waiting_lidarr_grabs(self, client, body, cancelled):
+        import models
+
+        models.enqueue_album(1)
+        models.enqueue_album(2)
+        models.set_queue_status(1, models.QUEUE_STATUS_DOWNLOADING)
+        with patch("download_client.cancel_queued") as cancel:
+            assert client.post("/api/download/stop", json=body).status_code == 200
+        assert [c.args[0] for c in cancel.call_args_list] == cancelled
 
     def test_bulk_add_to_queue(self, client):
         resp = client.post(
@@ -1715,6 +1727,25 @@ class TestYoutubeStreamValidation:
         assert resp.content_type.startswith("text/plain")
         assert resp.headers["X-Content-Type-Options"] == "nosniff"
         assert b"<script>" not in resp.data
+
+
+def test_a_refused_preview_stream_is_not_served_from_the_cache_again(client, monkeypatch):
+    import app as app_module
+    from utils import rate_limit_store
+
+    rate_limit_store.clear()
+    video = "https://www.youtube.com/watch?v=jNQXAC9IVRw"
+    entry = {
+        "audio_url": "https://rr1.googlevideo.com/audio", "http_headers": {},
+        "ts": time.time(),
+    }
+    monkeypatch.setitem(app_module._audio_stream_cache, video, entry)
+    upstream = MagicMock(headers={"Content-Type": "text/html"}, status_code=403)
+    with patch("requests.get", return_value=upstream):
+        resp = client.get("/api/youtube/stream?url=jNQXAC9IVRw")
+    assert resp.status_code == 502
+    assert resp.mimetype == "text/plain"
+    assert video not in app_module._audio_stream_cache
 
 
 class TestSafeStreamUrl:
