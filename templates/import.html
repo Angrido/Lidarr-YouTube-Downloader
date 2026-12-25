@@ -580,6 +580,7 @@
         </div>
     </main>
 
+    <script src="/static/explain-error.js?v={{ APP_VERSION }}" defer></script>
     <script>
         let fetchedEntries = [];
         let fetchedThumbnail = '';
@@ -792,7 +793,7 @@
 
                     if (!resp.ok || data.error) {
                         if (resp.status === 400) $('urlInput').setAttribute('aria-invalid', 'true');
-                        showFetchError(data.error || ('Failed to fetch info (HTTP ' + resp.status + ').'));
+                        showFetchError(data.error || ('This link could not be read (HTTP ' + resp.status + '). Check it and try again.'));
                         return;
                     }
 
@@ -832,7 +833,7 @@
                     updatePathHint();
                 }, 'Fetching…');
             } catch (e) {
-                showFetchError('Network error: ' + e.message);
+                showFetchError(e.message);
             } finally {
                 $('resultSkeleton').hidden = true;
             }
@@ -981,7 +982,7 @@
                     try { data = (await resp.json()) || {}; } catch (_) {}
 
                     if (!resp.ok || !data.success) {
-                        UI.toast(data.message || ('Failed to start download (HTTP ' + resp.status + ').'), { type: 'error' });
+                        UI.toast(data.message || ('The import could not start (HTTP ' + resp.status + ').'), { type: 'error' });
                         return;
                     }
 
@@ -996,7 +997,7 @@
                     if (data.message) UI.toast(data.message, { type: 'success' });
                 }, 'Starting…');
             } catch (e) {
-                UI.toast('Network error: ' + e.message, { type: 'error' });
+                UI.toast(e.message, { type: 'error' });
             }
             updateSelectCount();
         }
@@ -1077,7 +1078,7 @@
                 case 'verifying': return 'Verifying…';
                 case 'fingerprinting': return 'Fingerprinting…';
                 case 'done': return t.youtube_title || 'Done';
-                case 'failed': return t.error_message || 'Failed';
+                case 'failed': return ErrorHelp.title(t.error_message);
                 case 'skipped': return 'Skipped';
                 default: return 'Waiting';
             }
@@ -1096,7 +1097,7 @@
             const text = metaText(t, s);
             if (meta.textContent !== text) {
                 meta.textContent = text;
-                meta.title = text;
+                meta.title = s === 'failed' ? (t.error_message || text) : text;
             }
             meta.classList.toggle('t-danger', s === 'failed');
             const bar = $('tpp-' + i);
