@@ -1,10 +1,43 @@
 (function () {
     "use strict";
 
+    var NO_ANSWER = "The app did not answer. Check that it is running, then try again.";
+    var failedRequests = 0;
+    var leavingPage = false;
+
+    function noteReachable(ok) {
+        failedRequests = ok ? 0 : failedRequests + 1;
+        var banner = document.getElementById("uiOffline");
+        var show = failedRequests >= 2 && !leavingPage && !!document.querySelector("[data-nav-queue]");
+        if (!show) {
+            if (banner && ok) banner.remove();
+            return;
+        }
+        if (banner) return;
+        banner = document.createElement("div");
+        banner.id = "uiOffline";
+        banner.className = "ui-offline";
+        banner.setAttribute("role", "alert");
+        banner.innerHTML = '<span class="ui-spinner ui-spinner-sm" aria-hidden="true"></span><span><strong>The app is not answering.</strong> This page may be out of date. Reconnecting…</span>';
+        document.body.appendChild(banner);
+    }
+
+    window.addEventListener("pagehide", function () {
+        leavingPage = true;
+    });
+    window.addEventListener("pageshow", function () {
+        leavingPage = false;
+    });
+
     if (window.fetch && location.pathname !== "/login") {
         var nativeFetch = window.fetch.bind(window);
         window.fetch = function () {
-            return nativeFetch.apply(null, arguments).then(function (res) {
+            return nativeFetch.apply(null, arguments).catch(function (e) {
+                if (!(e instanceof TypeError)) throw e;
+                noteReachable(false);
+                throw new TypeError(NO_ANSWER);
+            }).then(function (res) {
+                noteReachable(true);
                 if (res.status === 401 && res.headers.get("X-Login-Required") === "1") {
                     location.href = "/login?next=" + encodeURIComponent(location.pathname + location.search);
                 }
@@ -156,7 +189,7 @@
         close.addEventListener("click", dismiss);
         el.appendChild(close);
         host.appendChild(el);
-        var duration = opts.duration === undefined ? (type === "error" ? 6000 : 3800) : opts.duration;
+        var duration = opts.duration === undefined ? (type === "error" ? 9000 : 3800) : opts.duration;
         function arm() {
             if (duration > 0) timer = setTimeout(dismiss, duration);
         }

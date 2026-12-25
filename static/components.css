@@ -1647,7 +1647,7 @@ code, kbd, pre, samp {
 
 .ui-chip-count {
     font-variant-numeric: tabular-nums;
-    opacity: 0.7;
+    opacity: 0.85;
 }
 
 .ui-card {
@@ -2389,6 +2389,7 @@ tr[data-status="accent"] { --row-status: var(--accent); }
     color: var(--text-2);
     font-size: var(--text-subhead);
     margin-top: 2px;
+    overflow-wrap: anywhere;
 }
 
 .ui-callout-info { background: var(--info-soft); }
@@ -2399,6 +2400,67 @@ tr[data-status="accent"] { --row-status: var(--accent); }
 .ui-callout-warning > .ico { color: var(--warning); }
 .ui-callout-danger { background: var(--danger-soft); }
 .ui-callout-danger > .ico { color: var(--danger); }
+
+.ui-why {
+    min-width: 0;
+    font-size: var(--text-subhead);
+    line-height: 1.45;
+    overflow-wrap: anywhere;
+}
+
+.ui-why-title {
+    color: var(--text-1);
+    font-weight: 600;
+}
+
+.ui-why-fix {
+    color: var(--text-2);
+    max-width: 70ch;
+}
+
+.ui-why a { color: var(--accent-text); text-decoration: underline; text-underline-offset: 2px; }
+
+.ui-why summary {
+    width: fit-content;
+    padding: var(--sp-1) 0;
+    color: var(--text-3);
+    font-size: var(--text-footnote);
+    cursor: pointer;
+}
+
+.ui-why code {
+    display: block;
+    padding: var(--sp-2) var(--sp-3);
+    border-radius: var(--r-sm);
+    background: var(--fill-1);
+    color: var(--text-2);
+    font-size: var(--text-footnote);
+    white-space: pre-wrap;
+}
+
+@media (max-width: 720px), (pointer: coarse) {
+    .ui-why summary { padding: var(--sp-3) 0; }
+}
+
+.ui-offline {
+    position: fixed;
+    z-index: 1050;
+    top: calc(env(safe-area-inset-top, 0px) + var(--sp-3));
+    left: 50%;
+    display: flex;
+    align-items: center;
+    gap: var(--sp-3);
+    width: max-content;
+    max-width: calc(100vw - var(--sp-8));
+    padding: var(--sp-3) var(--sp-4);
+    transform: translateX(-50%);
+    border-radius: var(--r-md);
+    background: var(--bg-elevated);
+    box-shadow: var(--shadow-3), inset 0 0 0 1px var(--danger);
+    color: var(--text-1);
+    font-size: var(--text-callout);
+    line-height: 1.4;
+}
 
 .ui-modal {
     position: fixed;
