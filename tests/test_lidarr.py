@@ -231,6 +231,32 @@ def test_lidarr_request_transport_errors_are_retryable(mock_get, mock_cfg, exc):
     assert result["retryable"] is True
 
 
+@pytest.mark.parametrize("exc,cause", [
+    (requests.exceptions.ConnectionError(
+        "HTTPConnectionPool(host='lidarr'): [Errno 111] Connection refused"
+    ), "nothing is listening"),
+    (requests.exceptions.ConnectionError(
+        "Failed to resolve 'lidarr' ([Errno -2] Name or service not known)"
+    ), "host name was not found"),
+    (requests.exceptions.SSLError("CERTIFICATE_VERIFY_FAILED"), "certificate"),
+    (requests.exceptions.ConnectTimeout("slow"), "in time"),
+    (requests.exceptions.ConnectionError("reset"), "connection failed"),
+])
+@patch("lidarr.load_config", return_value={
+    "lidarr_url": "http://user:hunter2@lidarr:8686", "lidarr_api_key": "key123",
+})
+@patch("lidarr.requests.get")
+def test_connection_errors_are_explained_in_plain_words(
+    mock_get, mock_cfg, exc, cause,
+):
+    mock_get.side_effect = exc
+    error = lidarr.lidarr_request("system/status")["error"]
+    assert error.startswith("Cannot connect to Lidarr at http://lidarr:8686:")
+    assert cause in error
+    assert "HTTPConnectionPool" not in error
+    assert "hunter2" not in error
+
+
 @patch("lidarr.load_config", return_value={})
 def test_lidarr_request_not_configured_is_not_retryable(mock_cfg):
     result = lidarr.lidarr_request("album/1")

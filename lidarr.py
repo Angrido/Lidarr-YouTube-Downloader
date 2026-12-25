@@ -6,6 +6,7 @@ fetching missing albums, and resolving release IDs.
 
 import json
 import logging
+import re
 import threading
 import time
 
@@ -14,6 +15,11 @@ import requests
 from config import load_config
 
 logger = logging.getLogger(__name__)
+
+_UNKNOWN_HOST_HINTS = (
+    "name resolution", "name or service not known", "nodename nor servname",
+    "getaddrinfo failed", "no address associated",
+)
 
 
 def _validation_detail(response):
@@ -35,6 +41,25 @@ def _validation_detail(response):
         if isinstance(text, str) and text.strip() and text not in messages:
             messages.append(text.strip())
     return "; ".join(messages)[:300]
+
+
+def _connection_failure(error, base_url):
+    text = str(error).lower()
+    if isinstance(error, requests.exceptions.SSLError):
+        cause = "its HTTPS certificate was refused"
+    elif isinstance(error, requests.exceptions.ConnectTimeout):
+        cause = "it did not answer in time"
+    elif any(hint in text for hint in _UNKNOWN_HOST_HINTS):
+        cause = "that host name was not found"
+    elif "refused" in text:
+        cause = "nothing is listening at that address"
+    else:
+        cause = "the connection failed"
+    address = re.sub(r"//[^/@]*@", "//", base_url)
+    return (
+        f"Cannot connect to Lidarr at {address}: {cause}."
+        " Check that Lidarr is running and that LIDARR_URL is right."
+    )
 
 
 def lidarr_request(endpoint, method="GET", data=None, params=None):
@@ -96,10 +121,18 @@ def lidarr_request(endpoint, method="GET", data=None, params=None):
             }
     except requests.exceptions.ConnectionError as e:
         logger.warning("Cannot connect to Lidarr at %s: %s", url, e)
-        return {"error": f"Cannot connect to Lidarr: {e}", "retryable": True}
+        return {
+            "error": _connection_failure(e, base_url), "retryable": True,
+        }
     except requests.exceptions.Timeout:
         logger.warning("Lidarr request timed out: %s", endpoint)
-        return {"error": "Lidarr request timed out", "retryable": True}
+        return {
+            "error": (
+                "Lidarr request timed out after 30 seconds."
+                " It may be busy: try again in a minute."
+            ),
+            "retryable": True,
+        }
     except requests.exceptions.HTTPError as e:
         status = getattr(e.response, "status_code", "?")
         logger.warning("Lidarr HTTP error %s on %s: %s", status, endpoint, e)
@@ -117,7 +150,8 @@ def lidarr_request(endpoint, method="GET", data=None, params=None):
         return {
             "error": (
                 f"Lidarr rejected the request: {detail}" if detail
-                else f"Lidarr HTTP {status}: {e}"
+                else f"Lidarr answered with an error (HTTP {status})."
+                " Its own log says why."
             ),
             "retryable": isinstance(status, int) and status >= 500,
         }
