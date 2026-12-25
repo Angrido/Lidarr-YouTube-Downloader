@@ -1585,3 +1585,11 @@ def test_count_track_attempts_since():
         )
     assert models.count_track_attempts_since(time.time() - 60) == (2, 1)
     assert models.count_track_attempts_since(time.time() + 60) == (0, 0)
+
+
+def test_get_logs_problems_groups_everything_that_failed():
+    for log_type in (*models.PROBLEM_LOG_TYPES, "download_success", "track_download"):
+        models.add_log(log_type, 1, "A", "A", details="x")
+    result = models.get_logs(log_type="problems")
+    assert result["total"] == len(models.PROBLEM_LOG_TYPES)
+    assert {i["type"] for i in result["items"]} == set(models.PROBLEM_LOG_TYPES)

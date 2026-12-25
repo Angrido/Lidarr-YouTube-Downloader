@@ -280,7 +280,7 @@ When YouTube starts answering *"Sign in to confirm you're not a bot"* or *"Too m
    docker compose -f docker-compose.yml -f docker-compose.gluetun.yml up -d --build
    ```
 
-2. The compose file sets `VPN_PROXY_URL`, `GLUETUN_CONTROL_URL` and `GLUETUN_API_KEY` for the app. They can also be filled in under **Settings → YouTube access → VPN (gluetun)**, where **Test** checks both and **Change IP now** restarts the VPN.
+2. The compose file sets `VPN_PROXY_URL`, `GLUETUN_CONTROL_URL` and `GLUETUN_API_KEY` for the app. They can also be filled in under **Settings → YouTube access → VPN (gluetun)** (press **Show advanced settings** there), where **Test** checks both and **Change IP now** restarts the VPN.
 
 | Variable | Example | Description |
 |---|---|---|

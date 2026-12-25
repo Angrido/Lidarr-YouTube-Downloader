@@ -926,10 +926,10 @@
         }
 
         function errorHtml(message, status) {
-            const offline = status >= 500 || /not responding|not available|timed out|failed to fetch/i.test(message || "");
+            const offline = status >= 500 || /not responding|not available|timed out/i.test(message || "");
             return emptyHtml(
                 offline ? "YouTube Music isn't responding" : "Something went wrong",
-                (message || "The request failed.") + (offline ? " The rest of the app keeps working; try again in a minute." : ""),
+                (message || "The request failed.") + (offline ? " The rest of the app keeps working." : ""),
                 { alert: true, retry: true, art: "error", extra: '<a class="ui-btn ui-btn-secondary" href="/">' + UI.icon("library") + "Library</a>" },
             );
         }

@@ -13,8 +13,8 @@
     {% if err %}<p class="ui-error-text" id="{{ id }}-err" hidden></p>{% endif %}
 </div>
 {%- endmacro %}
-{% macro switch_row(id, title, desc, icon, color='', instant='', key='') %}
-<div class="ui-group-row" data-search-unit>
+{% macro switch_row(id, title, desc, icon, color='', instant='', key='', adv=false) %}
+<div class="ui-group-row" data-search-unit{{ ' data-advanced' if adv }}>
     {{ tile(icon, color) }}
     {{ row_text(id, title, desc, true, instant) }}
     <div class="ui-group-row-control">
@@ -23,15 +23,15 @@
     </div>
 </div>
 {% endmacro %}
-{% macro inline_row(id, title, desc, icon, color='', label_for=true, wrap=false, instant=false, err=false) %}
-<div class="ui-group-row{{ ' ui-group-row-wrap' if wrap }}" data-search-unit>
+{% macro inline_row(id, title, desc, icon, color='', label_for=true, wrap=false, instant=false, err=false, adv=false) %}
+<div class="ui-group-row{{ ' ui-group-row-wrap' if wrap }}" data-search-unit{{ ' data-advanced' if adv }}>
     {{ tile(icon, color) }}
     {{ row_text(id, title, desc, label_for, instant, err) }}
     <div class="ui-group-row-control">{{ caller() }}</div>
 </div>
 {% endmacro %}
-{% macro stack_row(id, title, desc, icon, color='', label_for=true, err=false) %}
-<div class="ui-group-row ui-group-row-stack" data-search-unit>
+{% macro stack_row(id, title, desc, icon, color='', label_for=true, err=false, adv=false) %}
+<div class="ui-group-row ui-group-row-stack" data-search-unit{{ ' data-advanced' if adv }}>
     <div class="row-head">{{ tile(icon, color) }}{{ row_text(id, title, desc, label_for) }}</div>
     <div class="row-body">{{ caller() }}{% if err %}<p class="ui-error-text" id="{{ id }}-err" hidden></p>{% endif %}</div>
 </div>
@@ -141,6 +141,9 @@
                 grid-template-columns: 196px minmax(0, 1fr);
                 gap: var(--sp-8);
             }
+            [data-section] {
+                scroll-margin-top: 100vh;
+            }
             .settings-nav {
                 top: var(--sp-6);
                 margin: 0;
@@ -205,6 +208,57 @@
             font-size: var(--text-title2);
             font-weight: 700;
             letter-spacing: -0.022em;
+        }
+
+        .advanced-toggle {
+            margin-top: var(--sp-3);
+        }
+
+        .channel-head {
+            display: flex;
+            align-items: center;
+            gap: var(--sp-2);
+            min-height: 52px;
+            padding: 0 var(--sp-4);
+            border-radius: var(--r-lg);
+            background: var(--bg-elevated);
+            box-shadow: var(--hairline);
+            color: var(--text-1);
+            font-size: var(--text-callout);
+            letter-spacing: 0;
+            text-transform: none;
+            list-style: none;
+            cursor: pointer;
+        }
+
+        .channel-head > [data-channel-state] {
+            margin-left: auto;
+        }
+
+        .channel-head:focus-visible {
+            outline: 3px solid var(--focus-ring);
+        }
+
+        .channel > .ui-group {
+            margin-top: var(--sp-3);
+        }
+
+        .settings-section > .channel + .channel {
+            margin-top: var(--sp-3);
+        }
+
+        .channel-head::-webkit-details-marker {
+            display: none;
+        }
+
+        .channel-head > .ico {
+            width: 16px;
+            height: 16px;
+            transition: transform var(--dur-fast) var(--ease);
+        }
+
+        .channel[open] > .channel-head > .ico {
+            transform: rotate(90deg);
         }
 
         .settings-section-title:focus {
@@ -784,7 +838,7 @@
                 <div class="page-header-text">
                     <p class="t-eyebrow">Configuration</p>
                     <h1 class="page-title">Settings</h1>
-                    <p class="page-subtitle">Settings marked <span class="instant-tag">Instant</span> apply right away; everything else is saved with Save.</p>
+                    <p class="page-subtitle"><span class="instant-tag">Instant</span> settings apply right away. For the others, press Save.</p>
                 </div>
                 <div class="page-actions">
                     <div class="ui-input-group settings-search">
@@ -832,12 +886,12 @@
                     <section class="settings-section" id="sec-appearance" aria-labelledby="sec-appearance-title" data-section>
                         <div class="settings-section-head">
                             <h2 class="settings-section-title" id="sec-appearance-title" tabindex="-1">Appearance</h2>
-                            <p class="section-desc">The accent colour and the aurora glowing behind every page. Saved on the server, so every device and browser uses them.</p>
+                            <p class="section-desc">The colours of the app, on every device you open it from.</p>
                         </div>
                         <div class="settings-group">
                             <p class="ui-group-title">Colours</p>
                             <div class="ui-group">
-                                {% call inline_row('accentSwatches', 'Accent colour', 'Buttons, progress bars, the active menu item and the default aurora. Text in this colour is kept readable whatever you pick.', 'palette', '', label_for=false, wrap=true, instant=true) %}
+                                {% call inline_row('accentSwatches', 'Accent colour', 'The colour of buttons, progress bars and highlights.', 'palette', '', label_for=false, wrap=true, instant=true) %}
                                 <span class="seg-field">
                                     <span class="instant-status" id="accentSwatches-status" role="status"></span>
                                     <span class="accent-swatches" id="accentSwatches" role="radiogroup" aria-labelledby="accentSwatches-label" aria-describedby="accentSwatches-desc">
@@ -848,7 +902,7 @@
                                     </span>
                                 </span>
                                 {% endcall %}
-                                {% call inline_row('auraModeSelect', 'Aurora', 'The glow behind every page: the colours of the album cover you are looking at, always your accent colour, or off.', 'sparkles', 'info', label_for=false, wrap=true, instant=true) %}
+                                {% call inline_row('auraModeSelect', 'Aurora', 'The glow behind every page: the colours of the album cover on screen, always your colour, or none.', 'sparkles', 'info', label_for=false, wrap=true, instant=true) %}
                                 <span class="seg-field">
                                     <span class="instant-status" id="auraModeSelect-status" role="status"></span>
                                     <span class="ui-segmented" id="auraModeSelect" role="radiogroup" aria-labelledby="auraModeSelect-label" aria-describedby="auraModeSelect-desc">
@@ -862,27 +916,27 @@
                         </div>
                     </section>
 
-                    <section class="settings-section" id="sec-automation" aria-labelledby="sec-automation-title" data-section>
+                    <section class="settings-section" id="sec-automation" hidden aria-labelledby="sec-automation-title" data-section>
                         <div class="settings-section-head">
                             <h2 class="settings-section-title" id="sec-automation-title" tabindex="-1">Automation</h2>
                             <p class="section-desc">Check Lidarr for missing albums on a schedule and download them automatically.</p>
                         </div>
                         <div class="settings-group">
-                            <p class="ui-group-title">Scheduler</p>
+                            <p class="ui-group-title">Automatic checks</p>
                             <div class="ui-group">
-                                {{ switch_row('toggleBtn', 'Scheduler', 'Enable automatic periodic checks for missing albums.', 'clock', '', '/api/scheduler/toggle', 'scheduler_enabled') }}
-                                {% call inline_row('schedulerRunBtn', 'Check now', 'Scheduler off', 'play', 'success') %}
+                                {{ switch_row('toggleBtn', 'Check automatically', 'Look for missing albums in Lidarr at regular intervals.', 'clock', '', '/api/scheduler/toggle', 'scheduler_enabled') }}
+                                {% call inline_row('schedulerRunBtn', 'Check now', 'Automatic checks are off', 'play', 'success') %}
                                 <button type="button" class="ui-btn ui-btn-tinted ui-btn-sm" id="schedulerRunBtn" aria-describedby="schedulerRunBtn-desc" onclick="runSchedulerCheck()">{{ ico('play') }}<span>Run check now</span></button>
                                 {% endcall %}
-                                {{ switch_row('autoDlBtn', 'Auto download', 'Automatically download missing albums when found.', 'cloud-download', 'success', '/api/scheduler/autodownload/toggle', 'scheduler_auto_download') }}
-                                {{ switch_row('syncPartialAlbumsBtn', 'Include partially downloaded albums', 'Also list monitored albums you own only in part, which Lidarr&#39;s Wanted list leaves out. Only the missing tracks are downloaded. Reads Lidarr&#39;s whole album list on each sync, so it can be slow on very large libraries.', 'disc', 'teal') }}
-                                {% call inline_row('interval', 'Check interval', 'How often to check for missing albums, in minutes (1–1440).', 'refresh', 'info', err=true) %}
+                                {{ switch_row('autoDlBtn', 'Download what is found', 'Off: missing albums are only listed in the Library, and you choose what to download.', 'cloud-download', 'success', '/api/scheduler/autodownload/toggle', 'scheduler_auto_download') }}
+                                {{ switch_row('syncPartialAlbumsBtn', 'Include partially downloaded albums', 'Also list albums you own only in part. Only the missing tracks are downloaded. Can be slow on very large libraries.', 'disc', 'teal') }}
+                                {% call inline_row('interval', 'Check interval', 'Minutes between two checks (1–1440).', 'refresh', 'info', err=true) %}
                                 <span class="num-field"><input type="number" class="ui-input ui-input-num" id="interval" value="60" min="1" max="1440" step="1" inputmode="numeric" aria-describedby="interval-desc"><span class="num-unit" aria-hidden="true">min</span></span>
                                 {% endcall %}
-                                {% call inline_row('schedulerMaxAlbums', 'Max albums per cycle', 'Maximum number of albums to queue per scheduler run. Set to 0 for unlimited.', 'list-ordered', 'teal', err=true) %}
+                                {% call inline_row('schedulerMaxAlbums', 'Max albums per cycle', 'The most albums queued by one check. 0 = no limit.', 'list-ordered', 'teal', err=true, adv=true) %}
                                 <span class="num-field"><input type="number" class="ui-input ui-input-num" id="schedulerMaxAlbums" value="0" min="0" step="1" inputmode="numeric" aria-describedby="schedulerMaxAlbums-desc"><span class="num-unit" aria-hidden="true"></span></span>
                                 {% endcall %}
-                                {% call inline_row('schedulerRetryAfterHours', 'Retry after', 'Skip auto-downloading an album that was already attempted (success or failure) within this many hours, so the scheduler works through the rest of the library before retrying the same one. Set to 0 to disable.', 'history', 'orange', err=true) %}
+                                {% call inline_row('schedulerRetryAfterHours', 'Retry after', 'Wait this long before trying the same album again, so the others get their turn. 0 = no wait.', 'history', 'orange', err=true, adv=true) %}
                                 <span class="num-field"><input type="number" class="ui-input ui-input-num" id="schedulerRetryAfterHours" value="24" min="0" step="1" inputmode="decimal" aria-describedby="schedulerRetryAfterHours-desc"><span class="num-unit" aria-hidden="true">h</span></span>
                                 {% endcall %}
                             </div>
@@ -890,7 +944,7 @@
                         <div class="settings-group">
                             <p class="ui-group-title">Download hours</p>
                             <div class="ui-group">
-                                {% call inline_row('downloadWindowStart', 'Start downloading at', 'Queued albums only start between these two times (server time); an album already downloading finishes. The end can be past midnight, e.g. 01:00 to 07:00 or 23:00 to 06:00. Leave both empty to download at any time.', 'clock', 'info', err=true) %}
+                                {% call inline_row('downloadWindowStart', 'Start downloading at', 'New albums only start between these two times (server time); one already downloading finishes. It can run past midnight, e.g. 23:00 to 06:00. Leave both empty to download at any time.', 'clock', 'info', err=true) %}
                                 <input type="time" class="ui-input ui-input-num" id="downloadWindowStart" aria-describedby="downloadWindowStart-desc">
                                 {% endcall %}
                                 {% call inline_row('downloadWindowEnd', 'Stop starting albums at', 'No new album starts from this time until the start time.', 'pause', 'warning', err=true) %}
@@ -898,40 +952,40 @@
                                 {% endcall %}
                             </div>
                         </div>
-                        <div class="settings-group">
+                        <div class="settings-group" data-advanced>
                             <p class="ui-group-title">Failing tracks</p>
                             <div class="ui-group">
-                                {{ switch_row('trackRetryBackoffBtn', 'Back off failing tracks', 'A track that keeps failing (e.g. a song that simply isn&#39;t on YouTube) waits twice as long after each failure instead of being retried every cycle forever &mdash; capped at 30 days, so it is still found if it appears later. Turn off to retry every run.', 'gauge', 'warning') }}
-                                {% call inline_row('maxTrackRetries', 'Max retries per track', 'Give up on a track for good after this many consecutive failures. Set to 0 to never give up (just keep backing off). Adding an album to the queue by hand always retries everything immediately.', 'ban', 'danger', err=true) %}
+                                {{ switch_row('trackRetryBackoffBtn', 'Back off failing tracks', 'Wait twice as long after each failure (up to 30 days) instead of retrying at every check. Off = retry every time.', 'gauge', 'warning') }}
+                                {% call inline_row('maxTrackRetries', 'Max retries per track', 'Stop trying a track after this many failures in a row. 0 = never give up. Adding the album to the queue by hand always retries everything.', 'ban', 'danger', err=true) %}
                                 <span class="num-field"><input type="number" class="ui-input ui-input-num" id="maxTrackRetries" value="0" min="0" step="1" inputmode="numeric" aria-describedby="maxTrackRetries-desc"><span class="num-unit" aria-hidden="true"></span></span>
                                 {% endcall %}
-                                {% call inline_row('stallTimeoutMinutes', 'Stop a stuck album after', 'An album that makes no progress for this long is stopped and logged; if it is still stuck 5 minutes later the app restarts so the queue goes on. Set to 0 to turn this off.', 'clock', 'danger', err=true) %}
+                                {% call inline_row('stallTimeoutMinutes', 'Stop a stuck album after', 'An album with no progress for this long is stopped. If it stays stuck for 5 more minutes the app restarts so the queue goes on. 0 = off.', 'clock', 'danger', err=true) %}
                                 <span class="num-field"><input type="number" class="ui-input ui-input-num" id="stallTimeoutMinutes" value="30" min="0" max="1440" step="1" inputmode="numeric" aria-describedby="stallTimeoutMinutes-desc"><span class="num-unit" aria-hidden="true">min</span></span>
                                 {% endcall %}
                             </div>
                         </div>
-                        <div class="settings-group">
+                        <div class="settings-group" data-advanced>
                             <p class="ui-group-title">Duplicate tracks</p>
                             <div class="ui-group">
-                                {% call stack_row('dedupeMode', 'Don’t download the same track twice', 'The same recording can sit several times in one release (box editions that repeat the album on every disc), on the single, the album and a compilation, or come back when an album is queued again. &ldquo;Log only&rdquo; (default) just writes what would have been saved to the log. &ldquo;Reuse&rdquo; copies the verified file and re-tags it instead of searching and downloading again. Only files whose audio AcoustID identified as that recording are reused, and a forced re-download always downloads.', 'copy', 'teal') %}
+                                {% call stack_row('dedupeMode', 'Don’t download the same track twice', 'The same recording can be on a single, an album and a compilation. &ldquo;Reuse&rdquo; copies the file you already have, when AcoustID confirmed it is that recording. &ldquo;Log only&rdquo; just writes in the log what it would have reused.', 'copy', 'teal') %}
                                 <select class="ui-select select-field-md" id="dedupeMode" aria-describedby="dedupeMode-desc">
                                     <option value="log">Log only (default)</option>
                                     <option value="reuse">Reuse existing files</option>
                                     <option value="off">Off</option>
                                 </select>
                                 {% endcall %}
-                                {% call stack_row('dedupeSameAlbum', 'Repeats inside one release', 'What to do with the other positions of a recording that repeats in the same release. &ldquo;Skip&rdquo; downloads it once (Lidarr keeps listing the other positions as missing). &ldquo;Copy&rdquo; also writes a file for each position. Lidarr downloads always get a file for every position.', 'copy', 'teal') %}
+                                {% call stack_row('dedupeSameAlbum', 'Repeats inside one release', 'When a box set repeats a recording: &ldquo;Skip&rdquo; downloads it once and Lidarr keeps listing the repeats as missing; &ldquo;Copy&rdquo; writes a file for each. Albums requested by Lidarr always get every file.', 'copy', 'teal') %}
                                 <select class="ui-select select-field-md" id="dedupeSameAlbum" aria-describedby="dedupeSameAlbum-desc">
                                     <option value="skip">Skip the repeats (default)</option>
                                     <option value="copy">Copy the file to each position</option>
                                 </select>
                                 {% endcall %}
-                                {{ switch_row('dedupeCrossAlbumBtn', 'Reuse across albums', 'Copy a track that is already in the library from another album (a single, a compilation&hellip;) instead of downloading it again. Other editions of the same album are always reused.', 'copy', 'teal') }}
+                                {{ switch_row('dedupeCrossAlbumBtn', 'Reuse across albums', 'Also copy tracks you already have on a different album. Other editions of the same album are always reused.', 'copy', 'teal') }}
                             </div>
                         </div>
                     </section>
 
-                    <section class="settings-section" id="sec-audio" aria-labelledby="sec-audio-title" data-section>
+                    <section class="settings-section" id="sec-audio" hidden aria-labelledby="sec-audio-title" data-section>
                         <div class="settings-section-head">
                             <h2 class="settings-section-title" id="sec-audio-title" tabindex="-1">Audio</h2>
                             <p class="section-desc">Format, bitrate and loudness of the files you download.</p>
@@ -951,7 +1005,7 @@
                         <div class="settings-group">
                             <p class="ui-group-title">Format</p>
                             <div class="ui-group">
-                                {% call inline_row('audioFormatSelect', 'Audio format', 'M4A and Opus prefer the native YouTube stream and stream-copy it without re-encoding (no quality loss) &mdash; unless Loudness Normalization is on, which re-encodes the audio. MP3 always transcodes.', 'music', 'orange', label_for=false, wrap=true, instant=true) %}
+                                {% call inline_row('audioFormatSelect', 'Audio format', 'M4A and Opus keep the original YouTube audio, with no quality loss. MP3 works on every player but is always converted.', 'music', 'orange', label_for=false, wrap=true, instant=true) %}
                                 <span class="seg-field">
                                     <span class="instant-status" id="audioFormatSelect-status" role="status"></span>
                                     <span class="ui-segmented" id="audioFormatSelect" role="radiogroup" aria-labelledby="audioFormatSelect-label" aria-describedby="audioFormatSelect-desc">
@@ -961,7 +1015,7 @@
                                     </span>
                                 </span>
                                 {% endcall %}
-                                {% call inline_row('audioQualitySelect', 'Audio quality (kbps)', 'Target bitrate when transcoding or re-encoding (MP3 always; M4A/Opus when the native codec isn&#39;t available or Loudness Normalization is on). Only stream-copied audio keeps the YouTube source bitrate regardless of this setting.', 'gauge', 'pink', label_for=false, wrap=true) %}
+                                {% call inline_row('audioQualitySelect', 'Audio quality (kbps)', 'Used whenever the audio is converted: always for MP3, only when needed for M4A and Opus.', 'gauge', 'pink', label_for=false, wrap=true) %}
                                 <span class="ui-segmented" id="audioQualitySelect" role="radiogroup" aria-labelledby="audioQualitySelect-label" aria-describedby="audioQualitySelect-desc">
                                     <label><input type="radio" name="audioQuality" value="128">128</label>
                                     <label><input type="radio" name="audioQuality" value="192">192</label>
@@ -969,12 +1023,12 @@
                                     <label><input type="radio" name="audioQuality" value="320" checked>320</label>
                                 </span>
                                 {% endcall %}
-                                {{ switch_row('audioNormalizeBtn', 'Loudness normalization', 'Apply EBU R128 loudness normalization (−14 LUFS) so volume is consistent across tracks. Runs a separate re-encode pass, so the audio is re-encoded at the Audio Quality bitrate (M4A/Opus won&#39;t keep the original stream when enabled).', 'scale', 'info') }}
-                                {{ switch_row('replayGainBtn', 'ReplayGain tags', 'Measure each track&#39;s loudness and write ReplayGain tags (<code>REPLAYGAIN_TRACK_GAIN</code>/<code>PEAK</code>) so players like Jellyfin/Navidrome can normalize volume — <strong>without re-encoding</strong> the audio (non-destructive, unlike Loudness Normalization). Adds a short ffmpeg analysis pass per track.', 'sliders', 'teal') }}
+                                {{ switch_row('audioNormalizeBtn', 'Loudness normalization', 'Bring every track to the same volume (−14 LUFS). The audio is converted again, so M4A and Opus lose the original stream.', 'scale', 'info') }}
+                                {{ switch_row('replayGainBtn', 'ReplayGain tags', 'Write the measured volume in the tags, so players such as Jellyfin or Navidrome can level it <strong>without touching the audio</strong>.', 'sliders', 'teal') }}
                             </div>
                         </div>
-                        <div class="settings-group">
-                            <p class="ui-group-title">Advanced</p>
+                        <div class="settings-group" data-advanced>
+                            <p class="ui-group-title">yt-dlp format</p>
                             <div class="ui-group">
                                 {% call stack_row('ytdlpFormat', 'yt-dlp format override', 'Force a specific yt-dlp <a href="https://github.com/yt-dlp/yt-dlp#format-selection" target="_blank" rel="noopener">format selector</a> (e.g. <code>141</code> for 256 kbps AAC with a YouTube Premium account). The built-in selectors are used as a fallback when the requested format isn&#39;t available. Leave empty for automatic best-audio selection. Use “List formats” to see a video&#39;s available format IDs.', 'file-code', 'gray') %}
                                 <input type="text" class="ui-input t-mono" id="ytdlpFormat" placeholder="e.g. 141" autocomplete="off" spellcheck="false" aria-describedby="ytdlpFormat-desc">
@@ -988,7 +1042,7 @@
                         </div>
                     </section>
 
-                    <section class="settings-section" id="sec-library" aria-labelledby="sec-library-title" data-section>
+                    <section class="settings-section" id="sec-library" hidden aria-labelledby="sec-library-title" data-section>
                         <div class="settings-section-head">
                             <h2 class="settings-section-title" id="sec-library-title" tabindex="-1">Library &amp; metadata</h2>
                             <p class="section-desc">What gets written next to each track, and how Lidarr is told about it.</p>
@@ -996,11 +1050,11 @@
                         <div class="settings-group">
                             <p class="ui-group-title">Files</p>
                             <div class="ui-group">
-                                {{ switch_row('xmlMetadataBtn', 'XML metadata files', 'Generate XML metadata files alongside audio files (useful for Lidarr integration).', 'file-code', 'orange', '/api/xmlmetadata/toggle', 'xml_metadata_enabled') }}
-                                {{ switch_row('coverArtBtn', 'Save cover.jpg in album folder', 'Write the album artwork as cover.jpg next to the audio files. Disable to save disk space if you don&#39;t want artwork stored on disk. (Cover is still embedded in ID3 tags and used for notifications regardless.)', 'disc', 'pink', '/api/cover_art/toggle', 'save_cover_art_file') }}
+                                {{ switch_row('xmlMetadataBtn', 'XML metadata files', 'Write an XML file with the track details next to each audio file.', 'file-code', 'orange', '/api/xmlmetadata/toggle', 'xml_metadata_enabled') }}
+                                {{ switch_row('coverArtBtn', 'Save cover.jpg in album folder', 'Write the cover next to the audio files. The cover is embedded in the tracks either way.', 'disc', 'pink', '/api/cover_art/toggle', 'save_cover_art_file') }}
                                 {{ switch_row('saveLyricsBtn', 'Save synced lyrics (.lrc)', 'Fetch time-synced lyrics from <a href="https://lrclib.net" target="_blank" rel="noopener">LRCLIB</a> and write a <code>.lrc</code> file next to each track, so Jellyfin/Navidrome/Plex can show synced lyrics. Falls back to plain lyrics when synced aren&#39;t available.', 'list-music', 'teal') }}
-                                {{ switch_row('manualToLibraryBtn', 'Save manual downloads to library', 'A track you download by hand goes to the Lidarr music path, like an album run, and Lidarr picks it up. Off keeps it in the download folder and Lidarr does not see it. Without a Lidarr music path the download folder is used either way.', 'pointer', 'info') }}
-                                {{ switch_row('playlistToLibraryBtn', 'Save YouTube playlist imports to library', 'For “Playlist creation from YouTube”: write the downloaded tracks into your Lidarr music library path (instead of only the download folder) and ask Lidarr to scan them, so they show up in Jellyfin/Lidarr (Lidarr imports whatever it can match). Requires LIDARR_PATH configured. Off keeps the files in the download folder only.', 'youtube', 'danger') }}
+                                {{ switch_row('manualToLibraryBtn', 'Save manual downloads to library', 'Put the tracks you download by hand in the Lidarr music folder, where Lidarr sees them. Off keeps them in the download folder.', 'pointer', 'info') }}
+                                {{ switch_row('playlistToLibraryBtn', 'Save YouTube playlist imports to library', 'Put imported playlists in the Lidarr music folder and ask Lidarr to scan them. Off keeps them in the download folder. Needs the Lidarr music path.', 'youtube', 'danger') }}
                                 {% call stack_row('watchPlaylists', 'Watched YouTube playlists', 'One playlist URL per line. Every hour, each video not downloaded yet is imported as one album — a title like “Artist - Album (1974) [Full Album]” becomes <code>Artist/Album (1974)/</code>. Made for full-album uploads such as vinyl rips. Follows “Save YouTube playlist imports to library” for where the files go.', 'list-music', 'danger') %}
                                 <textarea class="ui-textarea t-mono" id="watchPlaylists" rows="3" placeholder="https://www.youtube.com/playlist?list=…" autocomplete="off" spellcheck="false" aria-describedby="watchPlaylists-desc"></textarea>
                                 {% endcall %}
@@ -1009,8 +1063,8 @@
                         <div class="settings-group">
                             <p class="ui-group-title">Lidarr</p>
                             <div class="ui-group">
-                                {{ switch_row('lidarrRenameBtn', 'Trigger Lidarr rename after import', 'After files are imported into Lidarr, send a RenameFiles command so Lidarr applies its configured naming convention (also fires Lidarr&#39;s “on rename” connections).', 'tag', '', '/api/lidarr_rename/toggle', 'lidarr_rename_after_import') }}
-                                {% call stack_row('lidarrTag', 'Tag artists in Lidarr', 'After a download, add this Lidarr tag to the artist (e.g. <code>youtube</code>), so you can filter in Lidarr what came from YouTube. Lidarr tags artists, not single tracks or albums. Lowercase letters, digits and hyphens; empty turns it off.', 'tag', 'info', err=true) %}
+                                {{ switch_row('lidarrRenameBtn', 'Trigger Lidarr rename after import', 'Ask Lidarr to rename imported files with its own naming rules.', 'tag', '', '/api/lidarr_rename/toggle', 'lidarr_rename_after_import') }}
+                                {% call stack_row('lidarrTag', 'Tag artists in Lidarr', 'After a download, add this Lidarr tag to the artist (e.g. <code>youtube</code>), so you can filter in Lidarr what came from YouTube. Lidarr tags artists, not single tracks or albums. Lowercase letters, digits and hyphens; empty turns it off.', 'tag', 'info', err=true, adv=true) %}
                                 <input type="text" class="ui-input t-mono" id="lidarrTag" placeholder="youtube" maxlength="50" autocomplete="off" spellcheck="false" aria-describedby="lidarrTag-desc">
                                 {% endcall %}
                             </div>
@@ -1029,7 +1083,7 @@
                         <div class="settings-group">
                             <p class="ui-group-title">AcoustID</p>
                             <div class="ui-group">
-                                {{ switch_row('acoustidBtn', 'AcoustID fingerprinting', 'Fingerprint downloaded tracks and look up MusicBrainz recording IDs via AcoustID.', 'fingerprint', 'info', '/api/acoustid/toggle', 'acoustid_enabled') }}
+                                {{ switch_row('acoustidBtn', 'AcoustID fingerprinting', 'Listen to each download and check it is the right recording. Needs the free API key below.', 'fingerprint', 'info', '/api/acoustid/toggle', 'acoustid_enabled') }}
                                 {% call stack_row('acoustidApiKey', 'AcoustID API key', 'Get a free key at <a href="https://acoustid.org/new-application" target="_blank" rel="noopener">acoustid.org</a>.', 'key', 'gray') %}
                                 <input type="text" class="ui-input t-mono" id="acoustidApiKey" placeholder="Enter AcoustID API key" autocomplete="off" spellcheck="false" aria-describedby="acoustidApiKey-desc">
                                 {% endcall %}
@@ -1043,7 +1097,7 @@
                         </div>
                     </section>
 
-                    <section class="settings-section" id="sec-search" aria-labelledby="sec-search-title" data-section>
+                    <section class="settings-section" id="sec-search" hidden aria-labelledby="sec-search-title" data-section>
                         <div class="settings-section-head">
                             <h2 class="settings-section-title" id="sec-search-title" tabindex="-1">Search &amp; matching</h2>
                             <p class="section-desc">How YouTube is searched and which results are accepted.</p>
@@ -1051,7 +1105,7 @@
                         <div class="settings-group">
                             <p class="ui-group-title">YouTube search</p>
                             <div class="ui-group">
-                                {% call inline_row('concurrentTracks', 'Concurrent track downloads', 'Number of tracks downloaded simultaneously per album. Higher values speed up downloads but increase the risk of being rate-limited or banned by YouTube. Recommended: 2.', 'download', '', wrap=true) %}
+                                {% call inline_row('concurrentTracks', 'Concurrent track downloads', 'More is faster, but YouTube is more likely to block you. Recommended: 2.', 'download', '', wrap=true) %}
                                 <select class="ui-select select-field-sm" id="concurrentTracks" aria-describedby="concurrentTracks-desc">
                                     <option value="1">1 (safe)</option>
                                     <option value="2">2 (default)</option>
@@ -1060,19 +1114,19 @@
                                     <option value="5">5 (risky)</option>
                                 </select>
                                 {% endcall %}
-                                {% call stack_row('searchArtistSource', 'YouTube search artist', 'Which artist to use when building the YouTube search query for a track. “Lidarr Album Artist” is instant but shows “Various Artists” for compilations, so those tracks often can&#39;t be found. The other options resolve the real per-track artist via MusicBrainz and/or iTunes before falling back to the album artist — more accurate, but adds up to ~1s per track (MusicBrainz rate limit) to the search step.', 'user', 'pink') %}
+                                {% call stack_row('searchArtistSource', 'YouTube search artist', '&ldquo;Album artist&rdquo; is the fastest but searches &ldquo;Various Artists&rdquo; on compilations, which often finds nothing. The others look up the artist of each track, about 1 second more per track.', 'user', 'pink', adv=true) %}
                                 <select class="ui-select select-field-md" id="searchArtistSource" aria-describedby="searchArtistSource-desc">
-                                    <option value="album">Lidarr Album Artist (default, fastest)</option>
-                                    <option value="mb_itunes">Track Artist (MusicBrainz, iTunes fallback)</option>
-                                    <option value="itunes_mb">Track Artist (iTunes, MusicBrainz fallback)</option>
-                                    <option value="mb">Track Artist (MusicBrainz only)</option>
-                                    <option value="itunes">Track Artist (iTunes only)</option>
+                                    <option value="album">Album artist (default, fastest)</option>
+                                    <option value="mb_itunes">Track artist (MusicBrainz, iTunes fallback)</option>
+                                    <option value="itunes_mb">Track artist (iTunes, MusicBrainz fallback)</option>
+                                    <option value="mb">Track artist (MusicBrainz only)</option>
+                                    <option value="itunes">Track artist (iTunes only)</option>
                                 </select>
                                 {% endcall %}
-                                {% call inline_row('durationTolerance', 'Duration tolerance', 'Allowed difference between track duration and YouTube video length, in seconds (1–60). Recommended: 5–15 seconds.', 'clock', 'teal', err=true) %}
+                                {% call inline_row('durationTolerance', 'Duration tolerance', 'How much longer or shorter than the track a video can be, in seconds (1–60). Recommended: 5–15.', 'clock', 'teal', err=true, adv=true) %}
                                 <span class="num-field"><input type="number" class="ui-input ui-input-num" id="durationTolerance" value="10" min="1" max="60" step="1" inputmode="numeric" aria-describedby="durationTolerance-desc"><span class="num-unit" aria-hidden="true">s</span></span>
                                 {% endcall %}
-                                {% call inline_row('minMatchScore', 'Minimum match score', 'Minimum YouTube match score (0.0–1.0) required to accept a track when AcoustID verification is unavailable. Recommended: 0.8.', 'star', 'warning', err=true) %}
+                                {% call inline_row('minMatchScore', 'Minimum match score', 'How similar a video must be to be accepted when AcoustID cannot check it, from 0 to 1. Recommended: 0.8.', 'star', 'warning', err=true, adv=true) %}
                                 <span class="num-field"><input type="number" class="ui-input ui-input-num" id="minMatchScore" value="0.8" step="0.05" min="0" max="1" inputmode="decimal" aria-describedby="minMatchScore-desc"><span class="num-unit" aria-hidden="true"></span></span>
                                 {% endcall %}
                             </div>
@@ -1111,7 +1165,7 @@
                         </div>
                     </section>
 
-                    <section class="settings-section" id="sec-youtube" aria-labelledby="sec-youtube-title" data-section>
+                    <section class="settings-section" id="sec-youtube" hidden aria-labelledby="sec-youtube-title" data-section>
                         <div class="settings-section-head">
                             <h2 class="settings-section-title" id="sec-youtube-title" tabindex="-1">YouTube access</h2>
                             <p class="section-desc">The download engine, and what to do when YouTube asks you to sign in or prove you're not a bot.</p>
@@ -1124,7 +1178,7 @@
                                 {% endcall %}
                             </div>
                         </div>
-                        <div class="settings-group">
+                        <div class="settings-group" data-advanced>
                             <p class="ui-group-title">Request pacing</p>
                             <div class="ui-group">
                                 {% call inline_row('ytSleepRequests', 'Pause between requests', 'Seconds yt-dlp waits between the requests it makes to YouTube while looking up a video. Raise it if YouTube starts blocking you; 0 turns it off.', 'clock', 'info', err=true) %}
@@ -1141,7 +1195,7 @@
                                 {% endcall %}
                             </div>
                         </div>
-                        <div class="settings-group">
+                        <div class="settings-group" data-advanced>
                             <p class="ui-group-title">Bot protection</p>
                             <div class="ui-group">
                                 {% call stack_row('ytPoToken', 'YouTube PO token', 'Optional. Helps with “Sign in to confirm you&#39;re not a bot” / format-unavailable errors. Paste one or more <code>po_token</code> values (comma-separated) from yt-dlp. Leave empty unless you hit those errors.', 'shield', 'gray') %}
@@ -1156,7 +1210,7 @@
                                 {% endcall %}
                             </div>
                         </div>
-                        <div class="settings-group">
+                        <div class="settings-group" data-advanced>
                             <p class="ui-group-title">VPN (gluetun)</p>
                             <div class="ui-group">
                                 {% call stack_row('vpnProxyUrl', 'VPN proxy URL', 'Optional. <a href="https://github.com/qdm12/gluetun-wiki/blob/main/setup/options/http-proxy.md" target="_blank" rel="noopener">Gluetun&#39;s HTTP proxy</a> (<code>HTTPPROXY=on</code>), e.g. <code>http://gluetun:8888</code>. Everything this app asks YouTube goes through it, so YouTube sees the VPN&#39;s address. Lidarr, notifications and Explore browsing keep using the normal network. Add <code>user:password@</code> to the URL if the proxy has a login.', 'shield', 'teal', err=true) %}
@@ -1187,10 +1241,7 @@
                         <div class="settings-group">
                             <p class="ui-group-title">Cookies</p>
                             <div class="ui-group">
-                                {% call stack_row('ytCookiesFile', 'Cookies file path', 'Absolute path inside the container to a Netscape-format <code>cookies.txt</code>. Required when YouTube asks for sign-in or returns 403. Uploading below writes it to <code>/config/cookies.txt</code> automatically.', 'cookie', 'orange', err=true) %}
-                                <input type="text" class="ui-input t-mono" id="ytCookiesFile" placeholder="/config/cookies.txt" autocomplete="off" spellcheck="false" aria-describedby="ytCookiesFile-desc">
-                                {% endcall %}
-                                {% call stack_row('cookiesUploadInput', 'Upload cookies.txt', 'Pick a Netscape-format cookies.txt exported from your browser (e.g. the “Get cookies.txt LOCALLY” extension). It is saved to <code>/config/cookies.txt</code> and the path above is set automatically.', 'upload', '', label_for=false) %}
+                                {% call stack_row('cookiesUploadInput', 'Upload cookies.txt', 'Needed when YouTube asks to sign in or refuses downloads. Sign in to YouTube in your browser, export the file with an extension such as “Get cookies.txt LOCALLY”, and upload it here.', 'upload', '', label_for=false) %}
                                 <label class="ui-dropzone dropzone-compact" id="cookiesDropzone">
                                     <input type="file" id="cookiesUploadInput" accept=".txt,text/plain" aria-labelledby="cookiesUploadInput-label" aria-describedby="cookiesUploadName">
                                     {{ ico('file-import') }}
@@ -1205,25 +1256,28 @@
                                 </div>
                                 <p class="status-line" id="cookiesStatus" role="status"></p>
                                 {% endcall %}
+                                {% call stack_row('ytCookiesFile', 'Cookies file path', 'Only needed if you keep the file somewhere else in the container. Uploading a file above fills it in.', 'cookie', 'orange', err=true, adv=true) %}
+                                <input type="text" class="ui-input t-mono" id="ytCookiesFile" placeholder="/config/cookies.txt" autocomplete="off" spellcheck="false" aria-describedby="ytCookiesFile-desc">
+                                {% endcall %}
                             </div>
                         </div>
                     </section>
 
-                    <section class="settings-section" id="sec-notifications" aria-labelledby="sec-notifications-title" data-section>
+                    <section class="settings-section" id="sec-notifications" hidden aria-labelledby="sec-notifications-title" data-section>
                         <div class="settings-section-head">
                             <h2 class="settings-section-title" id="sec-notifications-title" tabindex="-1">Notifications</h2>
-                            <p class="section-desc">Get told about downloads on Telegram, Discord, Ntfy or any service Apprise supports. A channel is enabled once its token, webhook, topic or URL is filled in.</p>
+                            <p class="section-desc">Open a channel and fill it in to turn it on.</p>
                         </div>
                         <div class="settings-group">
                             <p class="ui-group-title">Daily summary</p>
                             <div class="ui-group">
-                                {% call inline_row('dailySummaryHour', 'Send the daily summary at', 'Once a day: tracks downloaded and failed in the last 24 hours and the albums waiting in the queue (server time). Tick <strong>Daily summary</strong> on a channel below to receive it.', 'bell', 'info', err=true) %}
+                                {% call inline_row('dailySummaryHour', 'Send the daily summary at', 'What was downloaded and what failed in the last 24 hours. Tick <strong>Daily summary</strong> on a channel below to get it.', 'bell', 'info', err=true) %}
                                 <span class="num-field"><input type="number" class="ui-input ui-input-num" id="dailySummaryHour" value="9" min="0" max="23" step="1" inputmode="numeric" aria-describedby="dailySummaryHour-desc"><span class="num-unit" aria-hidden="true">h</span></span>
                                 {% endcall %}
                             </div>
                         </div>
-                        <div class="settings-group">
-                            <p class="ui-group-title">Telegram</p>
+                        <details class="settings-group channel">
+                            <summary class="ui-group-title channel-head">{{ ico('chevron-right') }}<span>Telegram</span><span class="ui-badge" data-channel-state>Off</span></summary>
                             <div class="ui-group">
                                 {% call stack_row('botToken', 'Bot token', 'Your Telegram Bot API token from @BotFather.', 'send', 'info') %}
                                 <input type="text" class="ui-input t-mono" id="botToken" placeholder="123456789:ABCdefGHIjklMNOpqrsTUVwxyz" autocomplete="off" spellcheck="false" aria-describedby="botToken-desc">
@@ -1238,9 +1292,9 @@
                                 <button type="button" class="ui-btn ui-btn-secondary ui-btn-sm" id="telegramTestBtn" onclick="sendTelegramTest()">{{ ico('send') }}<span>Send Telegram test</span></button>
                                 {% endcall %}
                             </div>
-                        </div>
-                        <div class="settings-group">
-                            <p class="ui-group-title">Discord</p>
+                        </details>
+                        <details class="settings-group channel">
+                            <summary class="ui-group-title channel-head">{{ ico('chevron-right') }}<span>Discord</span><span class="ui-badge" data-channel-state>Off</span></summary>
                             <div class="ui-group">
                                 {% call stack_row('discordWebhook', 'Webhook URL', 'Your Discord channel webhook URL (Server Settings › Integrations › Webhooks).', 'link', '', err=true) %}
                                 <input type="url" class="ui-input" id="discordWebhook" placeholder="https://discord.com/api/webhooks/…" autocomplete="off" spellcheck="false" aria-describedby="discordWebhook-desc">
@@ -1252,9 +1306,9 @@
                                 <button type="button" class="ui-btn ui-btn-secondary ui-btn-sm" id="discordTestBtn" onclick="sendDiscordTest()">{{ ico('send') }}<span>Send Discord test</span></button>
                                 {% endcall %}
                             </div>
-                        </div>
-                        <div class="settings-group">
-                            <p class="ui-group-title">Ntfy</p>
+                        </details>
+                        <details class="settings-group channel">
+                            <summary class="ui-group-title channel-head">{{ ico('chevron-right') }}<span>Ntfy</span><span class="ui-badge" data-channel-state>Off</span></summary>
                             <div class="ui-group">
                                 {% call stack_row('ntfyTopic', 'Topic', 'Your Ntfy topic name (e.g. lidarr-music).', 'bell', 'orange') %}
                                 <input type="text" class="ui-input" id="ntfyTopic" placeholder="lidarr-downloads" autocomplete="off" spellcheck="false" aria-describedby="ntfyTopic-desc">
@@ -1262,10 +1316,10 @@
                                 {% call stack_row('ntfyUrl', 'Server URL', 'Ntfy server URL (default: https://ntfy.sh, or your self-hosted instance).', 'link', 'orange', err=true) %}
                                 <input type="url" class="ui-input" id="ntfyUrl" placeholder="https://ntfy.sh" autocomplete="off" spellcheck="false" aria-describedby="ntfyUrl-desc">
                                 {% endcall %}
-                                {% call stack_row('ntfyToken', 'Access token (optional)', 'Bearer token if your Ntfy topic requires authentication.', 'key', 'gray') %}
+                                {% call stack_row('ntfyToken', 'Access token (optional)', 'Bearer token if your Ntfy topic requires authentication.', 'key', 'gray', adv=true) %}
                                 <input type="password" class="ui-input t-mono" id="ntfyToken" placeholder="tk_…" autocomplete="off" aria-describedby="ntfyToken-desc">
                                 {% endcall %}
-                                {% call inline_row('ntfyPriority', 'Priority', 'Default notification priority.', 'alert', 'warning', wrap=true) %}
+                                {% call inline_row('ntfyPriority', 'Priority', 'Default notification priority.', 'alert', 'warning', wrap=true, adv=true) %}
                                 <select class="ui-select select-field-sm" id="ntfyPriority" aria-describedby="ntfyPriority-desc">
                                     <option value="min">1 – Min</option>
                                     <option value="low">2 – Low</option>
@@ -1281,9 +1335,9 @@
                                 <button type="button" class="ui-btn ui-btn-secondary ui-btn-sm" id="ntfyTestBtn" onclick="sendNtfyTest()">{{ ico('send') }}<span>Send Ntfy test</span></button>
                                 {% endcall %}
                             </div>
-                        </div>
-                        <div class="settings-group">
-                            <p class="ui-group-title">Apprise</p>
+                        </details>
+                        <details class="settings-group channel">
+                            <summary class="ui-group-title channel-head">{{ ico('chevron-right') }}<span>Apprise</span><span class="ui-badge" data-channel-state>Off</span></summary>
                             <div class="ui-group">
                                 {% call stack_row('appriseUrls', 'Apprise URLs', 'One URL per line, for any of the 100+ services <a href="https://github.com/caronc/apprise/wiki" target="_blank" rel="noopener">Apprise</a> supports: Gotify, Pushover, Matrix, Slack, email, Home Assistant, a generic webhook… e.g. <code>gotify://host/token</code> or <code>mailto://user:pass@gmail.com</code>.', 'bell', '') %}
                                 <textarea class="ui-textarea t-mono" id="appriseUrls" rows="3" placeholder="gotify://gotify.lan/AbCdEf123" autocomplete="off" spellcheck="false" aria-describedby="appriseUrls-desc"></textarea>
@@ -1295,10 +1349,10 @@
                                 <button type="button" class="ui-btn ui-btn-secondary ui-btn-sm" id="appriseTestBtn" onclick="sendAppriseTest()">{{ ico('send') }}<span>Send Apprise test</span></button>
                                 {% endcall %}
                             </div>
-                        </div>
+                        </details>
                     </section>
 
-                    <section class="settings-section" id="sec-client" aria-labelledby="sec-client-title" data-section>
+                    <section class="settings-section" id="sec-client" hidden aria-labelledby="sec-client-title" data-section>
                         <div class="settings-section-head">
                             <h2 class="settings-section-title" id="sec-client-title" tabindex="-1">Lidarr download client</h2>
                             <p class="section-desc">Let Lidarr search, grab and import through this app on its own.</p>
@@ -1306,8 +1360,8 @@
                         <div class="ui-callout ui-callout-info" data-search-unit>
                             {{ ico('info') }}
                             <div class="ui-callout-body">
-                                <div class="ui-callout-title">Newznab indexer + SABnzbd download client</div>
-                                <div class="ui-callout-text">Expose this app to Lidarr as a native <strong>Newznab indexer</strong> and <strong>SABnzbd download client</strong>; Lidarr then searches, grabs and imports automatically — no need to push from here. In Lidarr add a Newznab indexer and a SABnzbd download client, both pointing at this app's host and port, using the API key below, and enable <em>Completed Download Handling</em>.</div>
+                                <div class="ui-callout-title">Let Lidarr do the asking</div>
+                                <div class="ui-callout-text">Lidarr can search and download through this app as if it were a Usenet service. Turn it on and generate a key below, then in Lidarr add a <strong>Newznab</strong> indexer and a <strong>SABnzbd</strong> download client with this app's host and port and that key, and turn on <em>Completed Download Handling</em>.</div>
                             </div>
                         </div>
                         <div class="settings-group">
@@ -1323,7 +1377,7 @@
                                 {% call stack_row('downloadClientCategory', 'Category', 'SABnzbd category Lidarr should target (must match the category set on the Lidarr download client).', 'tag', '') %}
                                 <input type="text" class="ui-input" id="downloadClientCategory" placeholder="music" autocomplete="off" spellcheck="false" aria-describedby="downloadClientCategory-desc">
                                 {% endcall %}
-                                {% call inline_row('downloadClientConcurrentAlbums', 'Concurrent album downloads', 'How many albums grabbed by Lidarr download simultaneously. Higher values finish a batch faster but multiply the load on YouTube (each album also downloads its tracks in parallel per “Concurrent track downloads”). Recommended: 1.', 'library', 'teal', wrap=true) %}
+                                {% call inline_row('downloadClientConcurrentAlbums', 'Concurrent album downloads', 'How many albums requested by Lidarr download at once. More puts a heavier load on YouTube. Recommended: 1.', 'library', 'teal', wrap=true, adv=true) %}
                                 <select class="ui-select select-field-sm" id="downloadClientConcurrentAlbums" aria-describedby="downloadClientConcurrentAlbums-desc">
                                     <option value="1">1 (default)</option>
                                     <option value="2">2</option>
@@ -1340,7 +1394,7 @@ SABnzbd client   → URL Base:  /api/sabnzbd/</pre>
                         </div>
                     </section>
 
-                    <section class="settings-section" id="sec-paths" aria-labelledby="sec-paths-title" data-section>
+                    <section class="settings-section" id="sec-paths" hidden aria-labelledby="sec-paths-title" data-section>
                         <div class="settings-section-head">
                             <h2 class="settings-section-title" id="sec-paths-title" tabindex="-1">Paths</h2>
                             <p class="section-desc">Where downloads land and where Lidarr's library lives, as seen inside the container.</p>
@@ -1362,18 +1416,18 @@ SABnzbd client   → URL Base:  /api/sabnzbd/</pre>
                         <div class="settings-group">
                             <p class="ui-group-title">Folders</p>
                             <div class="ui-group">
-                                {% call stack_row('downloadPath', 'Download path', 'Temporary folder for downloads (e.g. /downloads).', 'download', '', err=true) %}
+                                {% call stack_row('downloadPath', 'Download path', 'Where files are downloaded before they go to the library, e.g. /downloads.', 'download', '', err=true) %}
                                 <input type="text" class="ui-input t-mono" id="downloadPath" placeholder="/downloads" autocomplete="off" spellcheck="false" aria-describedby="downloadPath-desc">
                                 <p class="ui-hint env-hint" id="downloadPathEnvHint" hidden>{{ ico('info', 'ico-sm') }}<span>Set via the DOWNLOAD_PATH environment variable — change it there.</span></p>
                                 {% endcall %}
-                                {% call stack_row('lidarrPath', 'Lidarr music path', 'Lidarr&#39;s music library folder — leave empty to use the download path (e.g. /music).', 'library', 'success', err=true) %}
+                                {% call stack_row('lidarrPath', 'Lidarr music path', 'Your music library folder, the same one Lidarr uses, e.g. /music. Empty = files stay in the download path.', 'library', 'success', err=true) %}
                                 <input type="text" class="ui-input t-mono" id="lidarrPath" placeholder="/music" autocomplete="off" spellcheck="false" aria-describedby="lidarrPath-desc">
                                 {% endcall %}
                             </div>
                         </div>
                     </section>
 
-                    <section class="settings-section" id="sec-security" aria-labelledby="sec-security-title" data-section>
+                    <section class="settings-section" id="sec-security" hidden aria-labelledby="sec-security-title" data-section>
                         <div class="settings-section-head">
                             <h2 class="settings-section-title" id="sec-security-title" tabindex="-1">Security</h2>
                             <p class="section-desc">The username and password that protect this app. These changes apply right away.</p>
@@ -1417,7 +1471,7 @@ SABnzbd client   → URL Base:  /api/sabnzbd/</pre>
                         </div>
                     </section>
 
-                    <section class="settings-section" id="sec-backup" aria-labelledby="sec-backup-title" data-section>
+                    <section class="settings-section" id="sec-backup" hidden aria-labelledby="sec-backup-title" data-section>
                         <div class="settings-section-head">
                             <h2 class="settings-section-title" id="sec-backup-title" tabindex="-1">Backup &amp; restore</h2>
                             <p class="section-desc">Move your configuration and download history between installs.</p>
@@ -1484,9 +1538,8 @@ SABnzbd client   → URL Base:  /api/sabnzbd/</pre>
             UI.toast(message, { type: type || 'info', duration: duration });
         }
 
-        function errorText(e, fallback) {
-            if (e instanceof TypeError) return fallback || 'Network error.';
-            return (e && e.message) || fallback || 'Unknown error.';
+        function errorText(e) {
+            return (e && e.message) || 'Unknown error.';
         }
 
         function setSwitch(id, on) {
@@ -1518,10 +1571,7 @@ SABnzbd client   → URL Base:  /api/sabnzbd/</pre>
             initSettingsNav();
             initSettingsSearch();
             initFileInputs();
-            Promise.resolve(loadConfig()).finally(() => {
-                const target = hashSection();
-                if (target) requestAnimationFrame(() => jumpToSection(target));
-            });
+            loadConfig();
             loadYtdlpVersion();
             loadExcludedAlbums();
             loadAuthStatus();
@@ -1570,7 +1620,7 @@ SABnzbd client   → URL Base:  /api/sabnzbd/</pre>
                 btn.addEventListener('click', () => UI.guard(btn, async () => {
                     try {
                         const res = await fetch('/api/albums/' + btn.dataset.include + '/include', { method: 'POST' });
-                        if (!res.ok) throw new Error('Server returned ' + res.status);
+                        if (!res.ok) throw new Error('The app answered with error ' + res.status);
                         UI.toast('The album is back in the Library', { type: 'success' });
                         await loadExcludedAlbums();
                     } catch (e) {
@@ -1587,6 +1637,8 @@ SABnzbd client   → URL Base:  /api/sabnzbd/</pre>
                 const conf = await res.json();
                 _lastConf = conf;
                 applyConfig(conf);
+                markAdvancedInUse();
+                applySettingsVisibility();
                 _configLoaded = true;
                 $('configLoadError').hidden = true;
                 document.querySelectorAll('input[role="switch"], .ui-segmented input, .accent-swatches input').forEach((el) => { el.disabled = false; });
@@ -1598,7 +1650,7 @@ SABnzbd client   → URL Base:  /api/sabnzbd/</pre>
                 _savedState = comparableState();
                 updateSaveBar();
             } catch (e) {
-                showConfigLoadError(e && e.message && !/fetch|JSON/i.test(e.message) ? e.message : 'The server could not be reached.');
+                showConfigLoadError(errorText(e));
             }
         }
 
@@ -2042,6 +2094,7 @@ SABnzbd client   → URL Base:  /api/sabnzbd/</pre>
         }
 
         function updateSaveBar() {
+            markChannels();
             const bar = $('saveBar');
             const dirty = isDirty();
             bar.hidden = !dirty;
@@ -2105,7 +2158,7 @@ SABnzbd client   → URL Base:  /api/sabnzbd/</pre>
             try {
                 const s = await UI.fetchJSON('/api/scheduler/status');
                 if (!s.enabled || !s.next_run) {
-                    desc.textContent = 'Scheduler off';
+                    desc.textContent = 'Automatic checks are off. You can still check by hand.';
                     return;
                 }
                 const min = Math.round((s.next_run * 1000 - Date.now()) / 60000);
@@ -2123,7 +2176,7 @@ SABnzbd client   → URL Base:  /api/sabnzbd/</pre>
                     await UI.fetchJSON('/api/scheduler/run', { method: 'POST' });
                     UI.toast('Check started');
                 } catch (e) {
-                    toast(errorText(e, 'Network error — the check was not started.'), 'error');
+                    toast(errorText(e), 'error');
                 }
             }, 'Starting…');
         }
@@ -2154,7 +2207,7 @@ SABnzbd client   → URL Base:  /api/sabnzbd/</pre>
             } catch (e) {
                 setSwitch(el.id, previous);
                 setInstantStatus(el.id, '');
-                toast(rowTitle(el) + ' not changed: ' + errorText(e, 'Network error — the setting was not changed.'), 'error');
+                toast(rowTitle(el) + ' not changed: ' + errorText(e), 'error');
             } finally {
                 el.removeAttribute('aria-busy');
             }
@@ -2427,7 +2480,7 @@ SABnzbd client   → URL Base:  /api/sabnzbd/</pre>
                         }
                         renderYtdlpFormats(data);
                     } catch (e) {
-                        result.innerHTML = '<p class="t-danger">Failed to list formats</p>';
+                        result.innerHTML = '<p class="t-danger">Could not list the formats: the app did not answer.</p>';
                     }
                 }, 'Listing…');
             } finally {
@@ -2500,7 +2553,7 @@ SABnzbd client   → URL Base:  /api/sabnzbd/</pre>
                         toast('Key not generated: ' + (data.message || ('The server returned HTTP ' + res.status + '.')), 'error');
                     }
                 } catch (e) {
-                    toast('Key not generated: network error — the existing key is unchanged.', 'error');
+                    toast('Key not generated, the existing one still works: the app did not answer.', 'error');
                 }
             }, 'Generating…');
         }
@@ -2549,7 +2602,7 @@ SABnzbd client   → URL Base:  /api/sabnzbd/</pre>
                         toast('yt-dlp update failed: ' + (data.message || 'Unknown error'), 'error');
                     }
                 } catch (e) {
-                    toast('yt-dlp update failed: network error.', 'error');
+                    toast('yt-dlp update failed: the app did not answer.', 'error');
                 }
             }, 'Checking…');
             setYtdlpButton(restartRequired ? 'restart' : 'update');
@@ -2650,7 +2703,7 @@ SABnzbd client   → URL Base:  /api/sabnzbd/</pre>
                         toast(channel + ' test failed: ' + (data.message || 'Unknown error'), 'error');
                     }
                 } catch (e) {
-                    toast(channel + ' test failed: network error.', 'error');
+                    toast(channel + ' test failed: the app did not answer.', 'error');
                 }
             }, 'Sending…');
         }
@@ -2855,7 +2908,7 @@ SABnzbd client   → URL Base:  /api/sabnzbd/</pre>
                         toast('Import failed: ' + (data.message || 'Unknown error'), 'error');
                     }
                 } catch (e) {
-                    toast('Import failed: network error.', 'error');
+                    toast('Import failed: the app did not answer.', 'error');
                 }
             }, 'Importing…');
             event.target.value = '';
@@ -2871,6 +2924,7 @@ SABnzbd client   → URL Base:  /api/sabnzbd/</pre>
             if (invalid.length) {
                 invalid.forEach((id) => validateField(id));
                 const first = $(invalid[0]);
+                revealField(first);
                 first.scrollIntoView({ block: 'center', behavior: UI.prefersReducedMotion() ? 'auto' : 'smooth' });
                 first.focus({ preventScroll: true });
                 toast(invalid.length === 1 ? 'Fix the highlighted field before saving.' : 'Fix the ' + invalid.length + ' highlighted fields before saving.', 'error');
@@ -2920,7 +2974,7 @@ SABnzbd client   → URL Base:  /api/sabnzbd/</pre>
                             ? 'Settings saved. Restart the application for the path changes to take full effect.'
                             : 'Settings saved.', 'success', pathsChanged ? 8000 : undefined);
                     } catch (e) {
-                        toast('Settings not saved: network error — your changes are still on this page. Try again.', 'error');
+                        toast('Settings not saved: the app did not answer. Your changes are still on this page, so try again.', 'error');
                     }
                 }, 'Saving…');
             } finally {
@@ -3045,7 +3099,8 @@ SABnzbd client   → URL Base:  /api/sabnzbd/</pre>
         }
 
         let _activeSection = null;
-        let _navLockUntil = 0;
+        let _showAdvanced = false;
+        try { _showAdvanced = localStorage.getItem('settingsAdvanced') === '1'; } catch (_) {}
 
         function navLinks() {
             return Array.from(document.querySelectorAll('.settings-nav-link'));
@@ -3072,78 +3127,55 @@ SABnzbd client   → URL Base:  /api/sabnzbd/</pre>
             }
         }
 
-        function visibleSections() {
-            return Array.from(document.querySelectorAll('[data-section]')).filter((s) => !s.hidden);
+        function showSection(id) {
+            setActiveSection(id);
+            applySettingsVisibility();
         }
 
-        function pickActiveSection() {
-            if (Date.now() < _navLockUntil) return;
-            const sections = visibleSections();
-            if (!sections.length) return;
-            const atBottom = window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 4;
-            if (atBottom) {
-                setActiveSection(sections[sections.length - 1].id);
-                return;
-            }
-            const line = window.innerHeight * 0.3;
-            let current = sections[0];
-            for (const s of sections) {
-                if (s.getBoundingClientRect().top - line <= 0) current = s;
-                else break;
-            }
-            setActiveSection(current.id);
+        function openSection(id) {
+            $('settingsSearch').value = '';
+            showSection(id);
+            const top = document.querySelector('.settings-layout').getBoundingClientRect().top + window.scrollY;
+            if (window.scrollY > top) window.scrollTo(0, top);
+        }
+
+        function revealField(el) {
+            const row = el.closest('[data-advanced]');
+            if (row) row.classList.add('is-in-use');
+            const channel = el.closest('.channel');
+            if (channel) channel.open = true;
+            const section = el.closest('[data-section]');
+            if (section) openSection(section.id);
         }
 
         function initSettingsNav() {
-            const sections = Array.from(document.querySelectorAll('[data-section]'));
-            if ('IntersectionObserver' in window) {
-                const io = new IntersectionObserver(() => pickActiveSection(), {
-                    rootMargin: '0px 0px -70% 0px',
-                    threshold: 0,
-                });
-                sections.forEach((s) => io.observe(s));
-            }
-            let ticking = false;
-            window.addEventListener('scroll', () => {
-                if (ticking) return;
-                ticking = true;
-                requestAnimationFrame(() => {
-                    ticking = false;
-                    const atBottom = window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 4;
-                    if (atBottom) pickActiveSection();
-                });
-            }, { passive: true });
-            window.addEventListener('scrollend', () => {
-                _navLockUntil = 0;
-                pickActiveSection();
-            });
             navLinks().forEach((a) => {
                 a.addEventListener('click', (e) => {
-                    const id = a.getAttribute('href').slice(1);
-                    const section = $(id);
-                    if (!section) return;
                     e.preventDefault();
-                    _activeSection = null;
-                    setActiveSection(id);
-                    _navLockUntil = Date.now() + 1200;
-                    section.scrollIntoView({ behavior: UI.prefersReducedMotion() ? 'auto' : 'smooth', block: 'start' });
-                    const heading = section.querySelector('.settings-section-title');
-                    if (heading) heading.focus({ preventScroll: true });
-                    try { history.replaceState(null, '', '#' + id); } catch (_) {}
+                    const id = a.getAttribute('href').slice(1);
+                    if (location.hash !== '#' + id) history.pushState(null, '', '#' + id);
+                    openSection(id);
+                    $(id).querySelector('.settings-section-title').focus({ preventScroll: true });
                 });
             });
-            const target = hashSection();
-            if (target) {
-                setActiveSection(target.id);
-                jumpToSection(target);
-            } else {
-                pickActiveSection();
-            }
+            document.querySelectorAll('[data-section]').forEach((section) => {
+                const count = section.querySelectorAll('[data-advanced] [data-search-unit], [data-search-unit][data-advanced]').length;
+                if (!count) return;
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                btn.className = 'ui-btn ui-btn-secondary ui-btn-sm advanced-toggle';
+                btn.innerHTML = UI.icon('sliders') + '<span></span>';
+                btn.addEventListener('click', () => {
+                    _showAdvanced = !_showAdvanced;
+                    try { localStorage.setItem('settingsAdvanced', _showAdvanced ? '1' : '0'); } catch (_) {}
+                    applySettingsVisibility();
+                });
+                section.querySelector('.settings-section-head').appendChild(btn);
+            });
+            const first = hashSection() || document.querySelector('[data-section]');
+            showSection(first.id);
             window.addEventListener('hashchange', () => {
-                const next = hashSection();
-                if (!next) return;
-                setActiveSection(next.id);
-                jumpToSection(next);
+                openSection((hashSection() || document.querySelector('[data-section]')).id);
             });
         }
 
@@ -3154,55 +3186,89 @@ SABnzbd client   → URL Base:  /api/sabnzbd/</pre>
             return el && el.hasAttribute('data-section') ? el : null;
         }
 
-        function jumpToSection(section) {
-            _navLockUntil = Date.now() + 800;
-            section.scrollIntoView({ block: 'start' });
-        }
-
         function clearSettingsSearch() {
             const input = $('settingsSearch');
             input.value = '';
-            applySettingsSearch();
+            applySettingsVisibility();
             input.focus();
         }
 
-        function applySettingsSearch() {
+        function markAdvancedInUse() {
+            document.querySelectorAll('[data-advanced]').forEach((row) => {
+                const changed = Array.from(row.querySelectorAll('input, select, textarea')).some((el) => {
+                    if (el.type === 'checkbox' || el.type === 'radio') return false;
+                    if (el.tagName !== 'SELECT') return el.value !== el.defaultValue;
+                    const preset = Array.from(el.options).findIndex((o) => o.defaultSelected);
+                    return el.selectedIndex !== Math.max(0, preset);
+                });
+                row.classList.toggle('is-in-use', changed);
+            });
+        }
+
+        const CHANNEL_FIELDS = ['botToken', 'discordWebhook', 'ntfyTopic', 'appriseUrls'];
+
+        function markChannels() {
+            CHANNEL_FIELDS.forEach((id) => {
+                const badge = $(id).closest('.channel').querySelector('[data-channel-state]');
+                const on = !!$(id).value.trim();
+                badge.textContent = on ? 'On' : 'Off';
+                badge.classList.toggle('ui-badge-success', on);
+            });
+        }
+
+        function isTuckedAway(unit) {
+            const advanced = unit.closest('[data-advanced]');
+            return !_showAdvanced && !!advanced && !advanced.classList.contains('is-in-use');
+        }
+
+        function applySettingsVisibility() {
             const q = $('settingsSearch').value.trim().toLowerCase();
             let anyVisible = false;
             document.querySelectorAll('[data-section]').forEach((section) => {
                 const head = section.querySelector('.settings-section-title');
                 const headMatch = !!q && head.textContent.toLowerCase().includes(q);
-                let sectionVisible = !q || headMatch;
+                let sectionVisible = q ? headMatch : section.id === _activeSection;
+                let tucked = 0;
                 section.querySelectorAll('[data-search-unit]').forEach((unit) => {
                     const group = unit.closest('.settings-group');
                     const groupTitle = group ? group.querySelector('.ui-group-title') : null;
                     const titleMatch = !!q && !!groupTitle && groupTitle.textContent.toLowerCase().includes(q);
-                    const match = !q || headMatch || titleMatch || unit.textContent.toLowerCase().includes(q);
+                    const match = q ? headMatch || titleMatch || unit.textContent.toLowerCase().includes(q) : !isTuckedAway(unit);
                     unit.hidden = !match;
-                    if (match) sectionVisible = true;
+                    if (q && match) sectionVisible = true;
+                    if (!q && !match) tucked++;
                 });
                 section.querySelectorAll('.settings-group').forEach((group) => {
-                    group.hidden = !group.querySelector('[data-search-unit]:not([hidden])');
+                    if (q && group.classList.contains('channel')) group.open = true;
+                    group.hidden = group.hasAttribute('data-search-unit') ? group.hidden : !group.querySelector('[data-search-unit]:not([hidden])');
                 });
                 section.hidden = !sectionVisible;
-                const link = document.querySelector('.settings-nav-link[href="#' + section.id + '"]');
-                if (link) link.parentElement.hidden = !sectionVisible;
                 if (sectionVisible) anyVisible = true;
+                const toggle = section.querySelector('.advanced-toggle');
+                if (toggle) {
+                    toggle.hidden = !!q || (!tucked && !_showAdvanced);
+                    toggle.setAttribute('aria-expanded', _showAdvanced ? 'true' : 'false');
+                    toggle.querySelector('span').textContent = _showAdvanced ? 'Hide advanced settings'
+                        : 'Show ' + tucked + ' advanced setting' + (tucked === 1 ? '' : 's');
+                }
+            });
+            navLinks().forEach((a) => {
+                const section = $(a.getAttribute('href').slice(1));
+                a.parentElement.hidden = !!q && section.hidden;
+                a.classList.toggle('is-active', !q && section.id === _activeSection);
             });
             $('settingsNoResults').hidden = anyVisible;
             if (!anyVisible) $('settingsNoResultsText').textContent = 'Nothing matches “' + $('settingsSearch').value.trim() + '”. Try a different word.';
-            _activeSection = null;
-            pickActiveSection();
         }
 
         function initSettingsSearch() {
             const input = $('settingsSearch');
-            input.addEventListener('input', applySettingsSearch);
+            input.addEventListener('input', applySettingsVisibility);
             input.addEventListener('keydown', (e) => {
                 if (e.key === 'Escape' && input.value) {
                     e.preventDefault();
                     input.value = '';
-                    applySettingsSearch();
+                    applySettingsVisibility();
                 }
             });
         }
