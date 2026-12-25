@@ -19,6 +19,17 @@
             transition: box-shadow var(--dur) var(--ease), transform var(--dur) var(--ease);
         }
 
+        button.stat-link {
+            border: 0;
+            font: inherit;
+            text-align: left;
+            cursor: pointer;
+        }
+
+        .stat-link[aria-busy="true"] .stat-chevron {
+            animation: ui-spin 0.9s linear infinite;
+        }
+
         .stat-link:hover {
             text-decoration: none;
             box-shadow: var(--shadow-2), var(--hairline);
@@ -37,10 +48,6 @@
             color: var(--text-3);
         }
 
-        .ui-stat-meta a {
-            color: var(--accent-text);
-        }
-
         .lib-stack {
             display: flex;
             flex-direction: column;
@@ -50,6 +57,12 @@
 
         .lib-stack:not(:has(> :not([hidden]))) {
             display: none;
+        }
+
+        @media (max-width: 560px) {
+            .lib-stack > .ui-callout { flex-wrap: wrap; }
+            .lib-stack > .ui-callout > .ui-callout-body { flex-basis: calc(100% - 40px); }
+            .lib-stack > .ui-callout > .ui-btn { flex: 1 1 100%; }
         }
 
         .lib-callout-actions {
@@ -68,7 +81,6 @@
                 padding-inline: var(--sp-2);
             }
             /* keeps the three secondary actions on one row */
-            .lib-btn-extra { display: none; }
             .lib-hero {
                 display: flex;
                 overflow-x: auto;
@@ -79,6 +91,7 @@
                 margin-bottom: var(--sp-2);
                 scroll-padding-inline: var(--sp-4);
             }
+            .stat-chevron { top: var(--sp-3); right: var(--sp-3); }
             .lib-hero::-webkit-scrollbar { display: none; }
             .lib-hero > .ui-stat {
                 flex: 0 0 min(44vw, 200px);
@@ -656,14 +669,6 @@
                     </p>
                 </div>
                 <div class="page-actions lib-actions">
-                    <a class="ui-btn ui-btn-secondary" href="/explore" id="exploreBtn">
-                        <svg class="ico" aria-hidden="true"><use href="/static/icons.svg#i-compass"></use></svg>
-                        Explore
-                    </a>
-                    <button type="button" class="ui-btn ui-btn-secondary" id="checkConnBtn" aria-label="Check connection">
-                        <svg class="ico" aria-hidden="true"><use href="/static/icons.svg#i-plug"></use></svg>
-                        <span>Check<span class="lib-btn-extra"> connection</span></span>
-                    </button>
                     <button type="button" class="ui-btn ui-btn-secondary" id="syncBtn">
                         <svg class="ico" aria-hidden="true"><use href="/static/icons.svg#i-refresh"></use></svg>
                         Sync
@@ -676,22 +681,24 @@
             </header>
 
             <section class="ui-stats lib-hero" id="statsBar" aria-label="Status">
-                <div class="ui-stat" id="lidarrTile">
-                    <div class="ui-stat-label">
+                <button type="button" class="ui-stat stat-link" id="lidarrTile" title="Check the connection to Lidarr now">
+                    <svg class="ico stat-chevron" aria-hidden="true"><use href="/static/icons.svg#i-refresh"></use></svg>
+                    <span class="ui-stat-label">
                         <svg class="ico" aria-hidden="true"><use href="/static/icons.svg#i-plug"></use></svg>
                         Lidarr
-                    </div>
-                    <div class="ui-stat-value ui-stat-value-sm"><span class="ui-dot" id="lidarrDot"></span><span id="lidarrState">Checking…</span></div>
-                    <div class="ui-stat-meta"><span id="connectionStatus">&nbsp;</span></div>
-                </div>
-                <div class="ui-stat" id="ffmpegTile">
-                    <div class="ui-stat-label">
+                    </span>
+                    <span class="ui-stat-value ui-stat-value-sm"><span class="ui-dot" id="lidarrDot"></span><span id="lidarrState">Checking…</span></span>
+                    <span class="ui-stat-meta"><span id="connectionStatus">&nbsp;</span></span>
+                </button>
+                <a class="ui-stat stat-link" href="/settings#sec-audio" id="ffmpegTile">
+                    <svg class="ico stat-chevron" aria-hidden="true"><use href="/static/icons.svg#i-chevron-right"></use></svg>
+                    <span class="ui-stat-label">
                         <svg class="ico" aria-hidden="true"><use href="/static/icons.svg#i-waveform"></use></svg>
-                        ffmpeg
-                    </div>
-                    <div class="ui-stat-value ui-stat-value-sm"><span class="ui-dot" id="ffmpegDot"></span><span id="ffmpegState">Checking…</span></div>
-                    <div class="ui-stat-meta"><span id="ffmpegMeta">&nbsp;</span></div>
-                </div>
+                        Audio
+                    </span>
+                    <span class="ui-stat-value ui-stat-value-sm"><span class="ui-dot" id="ffmpegDot"></span><span id="ffmpegState">Checking…</span></span>
+                    <span class="ui-stat-meta"><span id="ffmpegMeta">&nbsp;</span></span>
+                </a>
                 <a class="ui-stat stat-link" href="/downloads" id="queueTile">
                     <svg class="ico stat-chevron" aria-hidden="true"><use href="/static/icons.svg#i-chevron-right"></use></svg>
                     <span class="ui-stat-label">
@@ -701,22 +708,41 @@
                     <span class="ui-stat-value num" id="statQueue">–</span>
                     <span class="ui-stat-meta" id="queueMeta"><span id="queueActive">Idle</span><span id="queueEtaMeta" class="num" hidden></span></span>
                 </a>
-                <div class="ui-stat" id="schedulerTile">
-                    <div class="ui-stat-label">
+                <a class="ui-stat stat-link" href="/settings#sec-automation" id="schedulerTile">
+                    <svg class="ico stat-chevron" aria-hidden="true"><use href="/static/icons.svg#i-chevron-right"></use></svg>
+                    <span class="ui-stat-label">
                         <svg class="ico" aria-hidden="true"><use href="/static/icons.svg#i-clock"></use></svg>
-                        Scheduler
-                    </div>
-                    <div class="ui-stat-value ui-stat-value-sm"><span class="ui-dot" id="schedulerDot"></span><span id="schedulerState">–</span></div>
-                    <div class="ui-stat-meta"><span id="schedulerMeta">&nbsp;</span></div>
-                </div>
+                        Automatic checks
+                    </span>
+                    <span class="ui-stat-value ui-stat-value-sm"><span class="ui-dot" id="schedulerDot"></span><span id="schedulerState">–</span></span>
+                    <span class="ui-stat-meta"><span id="schedulerMeta">&nbsp;</span></span>
+                </a>
             </section>
 
             <div class="lib-stack">
+                <div class="ui-callout ui-callout-danger" id="lidarrBanner" role="alert" hidden>
+                    <svg class="ico" aria-hidden="true"><use href="/static/icons.svg#i-plug"></use></svg>
+                    <div class="ui-callout-body">
+                        <div class="ui-callout-title" id="lidarrBannerTitle"></div>
+                        <div class="ui-callout-text" id="lidarrBannerText"></div>
+                    </div>
+                    <button type="button" class="ui-btn ui-btn-sm ui-btn-secondary lib-callout-actions" id="lidarrBannerBtn">Try again</button>
+                </div>
+
+                <div class="ui-callout ui-callout-danger" id="audioBanner" role="alert" hidden>
+                    <svg class="ico" aria-hidden="true"><use href="/static/icons.svg#i-waveform"></use></svg>
+                    <div class="ui-callout-body">
+                        <div class="ui-callout-title">Downloads will fail: audio cannot be converted</div>
+                        <div class="ui-callout-text">ffmpeg, the tool that converts the audio, does not work on this machine. Settings shows why and offers a one-click way around it.</div>
+                    </div>
+                    <a class="ui-btn ui-btn-sm ui-btn-secondary lib-callout-actions" href="/settings#sec-audio">Fix it</a>
+                </div>
+
                 <div class="ui-callout ui-callout-warning" id="pathConflictBanner" role="alert" hidden>
                     <svg class="ico" aria-hidden="true"><use href="/static/icons.svg#i-alert"></use></svg>
                     <div class="ui-callout-body">
-                        <div class="ui-callout-title">Configuration warning: LIDARR_PATH matches DOWNLOAD_PATH</div>
-                        <div class="ui-callout-text">Auto-cleanup is disabled to prevent data loss. Update your paths in <a href="/settings">Settings</a>.</div>
+                        <div class="ui-callout-title">Downloads and music library share the same folder</div>
+                        <div class="ui-callout-text">Finished downloads are not cleaned up, so nothing in your library gets deleted. Use two different folders in <a href="/settings#sec-paths">Settings</a>.</div>
                     </div>
                 </div>
 
@@ -916,6 +942,7 @@
     </div>
 
     <script src="/static/queue-eta.js?v={{ APP_VERSION }}" defer></script>
+    <script src="/static/explain-error.js?v={{ APP_VERSION }}" defer></script>
     <script>
         const ALBUMS_PER_PAGE = 50;
         const SORT_LABELS = { newest: "Newest", missing: "Most missing", alpha: "A–Z" };
@@ -1139,9 +1166,27 @@
             return open + '<circle cx="40" cy="44" r="28"/><circle cx="40" cy="44" r="8"/><circle cx="40" cy="44" r="2" fill="currentColor"/><path d="M40 22a22 22 0 0 1 18 10" opacity=".5"/><circle cx="66" cy="66" r="12"/><path d="M60 66l4 4 8-8"/>' + close;
         }
 
+        function hasSynced() {
+            return !!syncState && Number(syncState.last_full_sync_at) > 0;
+        }
+
         function renderEmpty() {
             const container = $("albumContainer");
             container.className = "lib-state";
+            if (allAlbums.length === 0 && !hasSynced()) {
+                const running = syncState && syncState.status === "running";
+                container.innerHTML = running
+                    ? `<div class="ui-card"><div class="ui-empty" role="status"><span class="ui-spinner" aria-hidden="true"></span>
+                        <div class="ui-empty-title">Reading your library from Lidarr</div>
+                        <div class="ui-empty-text">The first sync can take a few minutes on a large library. Missing albums appear here when it ends.</div>
+                    </div></div>`
+                    : `<div class="ui-card"><div class="ui-empty">${emptyArt("error")}
+                        <div class="ui-empty-title">Nothing synced from Lidarr yet</div>
+                        <div class="ui-empty-text">The albums missing from your library appear here after the first sync.</div>
+                        <div class="ui-empty-actions"><button type="button" class="ui-btn ui-btn-tinted" data-action="sync">${UI.icon("refresh")}Sync now</button><a class="ui-btn ui-btn-secondary" href="/setup">Check the setup</a></div>
+                    </div></div>`;
+                return;
+            }
             if (allAlbums.length === 0) {
                 container.innerHTML = `<div class="ui-card"><div class="ui-empty">${emptyArt("complete")}
                     <div class="ui-empty-title">Your library is complete</div>
@@ -1414,12 +1459,12 @@
                     body = await res.json();
                 } catch (_) {}
                 if (!res.ok || !Array.isArray(body)) {
-                    failure = (body && (body.error || body.message)) || `Server returned ${res.status}`;
+                    failure = (body && (body.error || body.message)) || `The app answered with error ${res.status}`;
                 } else {
                     albums = body;
                 }
             } catch (e) {
-                failure = "Could not reach the server";
+                failure = "The app did not answer";
             }
             if (seq !== loadSeq) return { ok: false, stale: true };
             if (failure) {
@@ -1434,7 +1479,11 @@
             hasLoaded = true;
             applyFilters();
             renderLibraryCounts();
-            if (forceSync) refreshSyncStatus();
+            if (forceSync) {
+                await refreshSyncStatus();
+                if (syncState && syncState.status === "error") return { ok: false, message: syncState.last_error || "Lidarr did not answer." };
+                if (syncState && syncState.status === "running") return { ok: true, running: true };
+            }
             return { ok: true, count: albums.length };
         }
 
@@ -1442,20 +1491,28 @@
             await UI.guard(btn, async () => {
                 lidarrProbe = null;
                 const result = await loadAlbums({ forceSync: true });
-                if (result && result.ok) {
+                if (result && result.running) {
+                    UI.toast("Still syncing with Lidarr. New albums appear here when it ends.", { type: "info" });
+                } else if (result && result.ok) {
                     UI.toast(`Library synced · ${fmt(result.count)} missing ${plural(result.count, "album")}`, { type: "success" });
                 } else if (result && !result.stale) {
-                    UI.toast(result.message || "Sync failed", { type: "error" });
+                    UI.toast(`Sync failed. ${result.message || "Lidarr did not answer."}`, { type: "error" });
                 }
             }, "Syncing…");
+        }
+
+        async function retryLidarr(btn) {
+            await testConnection();
+            if (lidarrProbe && lidarrProbe.ok) await refreshLibrary(btn);
         }
 
         function renderLibraryCounts() {
             const totalAlbums = allAlbums.length;
             const totalMissing = allAlbums.reduce((sum, a) => sum + (a.missingTrackCount || 0), 0);
-            $("statTotal").textContent = `${fmt(totalAlbums)} ${plural(totalAlbums, "album")}`;
+            const unknown = totalAlbums === 0 && !hasSynced();
+            $("statTotal").textContent = unknown ? "Not synced with Lidarr yet" : `${fmt(totalAlbums)} ${plural(totalAlbums, "album")}`;
             $("statMissing").textContent = fmt(totalMissing);
-            $("statMissingWrap").hidden = false;
+            $("statMissingWrap").hidden = unknown;
             const btn = $("downloadAllBtn");
             if (totalAlbums === 0) btn.setAttribute("aria-disabled", "true");
             else btn.removeAttribute("aria-disabled");
@@ -1514,16 +1571,16 @@
             const synced = s && Number(s.last_full_sync_at) > 0 ? "synced " + UI.relativeTime(Number(s.last_full_sync_at)) : "";
             if (lidarrProbe && !lidarrProbe.ok) {
                 dot = "danger";
-                state = "Unreachable";
-                meta = lidarrProbe.message;
+                state = "Not reachable";
+                meta = synced ? "Last " + synced : "Never synced";
             } else if (s && s.status === "running") {
                 dot = "info";
                 state = "Syncing…";
                 meta = s.total_records ? `${fmt(s.synced_records)} of ${fmt(s.total_records)} albums` : "Fetching missing albums";
             } else if (s && (s.status === "error" || s.last_error)) {
                 dot = lidarrProbe && lidarrProbe.ok ? "warning" : "danger";
-                state = lidarrProbe && lidarrProbe.ok ? "Connected" : "Sync failed";
-                meta = "Last sync failed: " + (s.last_error || "unknown error");
+                state = "Sync failed";
+                meta = synced ? "Last " + synced : "Never synced";
             } else if (synced) {
                 dot = "success";
                 state = "Connected";
@@ -1541,11 +1598,26 @@
             setDot("lidarrDot", dot);
             $("lidarrState").textContent = state;
             const metaEl = $("connectionStatus");
-            metaEl.textContent = meta || " ";
+            metaEl.textContent = meta || "\u00a0";
             metaEl.title = metaTitle;
+            renderLidarrBanner(synced);
+        }
+
+        function renderLidarrBanner(synced) {
+            const s = syncState;
+            const probeFailed = lidarrProbe && !lidarrProbe.ok;
+            const syncFailed = s && s.status === "error";
+            const banner = $("lidarrBanner");
+            banner.hidden = !(probeFailed || syncFailed);
+            if (banner.hidden) return;
+            const raw = probeFailed ? lidarrProbe.message : s.last_error;
+            const known = ErrorHelp.describe(raw);
+            $("lidarrBannerTitle").textContent = known ? known.title : "Lidarr could not be synced";
+            $("lidarrBannerText").textContent = (raw || "Lidarr did not answer.") + (synced ? ` The albums below are from the last sync (${synced.slice(7)}).` : "");
         }
 
         async function refreshSyncStatus() {
+            const before = hasSynced();
             try {
                 const res = await fetch("/api/sync/status");
                 if (!res.ok) return;
@@ -1553,33 +1625,34 @@
                 if (s && typeof s === "object") syncState = s;
             } catch (_) {}
             renderLidarrTile();
+            if (!hasLoaded || allAlbums.length) return;
+            if (!before && hasSynced()) {
+                loadAlbums();
+            } else {
+                renderLibraryCounts();
+                renderEmpty();
+            }
         }
 
-        async function testConnection(btn) {
-            await UI.guard(btn, async () => {
-                let data = null;
-                let failure = "";
-                try {
-                    const res = await fetch("/api/test-connection");
-                    try {
-                        data = await res.json();
-                    } catch (_) {}
-                    if (!res.ok && !(data && data.message)) failure = `Server returned ${res.status}`;
-                } catch (e) {
-                    failure = "Could not reach the server";
-                }
-                if (!failure && data && data.status === "success") {
+        async function testConnection(quiet) {
+            const tile = $("lidarrTile");
+            if (tile.getAttribute("aria-busy") === "true") return;
+            tile.setAttribute("aria-busy", "true");
+            try {
+                const data = await UI.fetchJSON("/api/test-connection");
+                if (data && data.status === "success") {
                     lidarrVersion = String(data.lidarr_version || "");
                     lidarrProbe = { ok: true };
-                    renderLidarrTile();
-                    UI.toast(`Connected to Lidarr ${lidarrVersion}`, { type: "success" });
-                    return;
+                    if (!quiet) UI.toast(`Connected to Lidarr ${lidarrVersion}`, { type: "success" });
+                } else {
+                    lidarrProbe = { ok: false, message: (data && data.message) || "Lidarr did not answer as expected." };
+                    if (!quiet) UI.toast("Lidarr is still not reachable.", { type: "error" });
                 }
-                const msg = failure || (data && (data.message || data.error)) || "Unknown error";
-                lidarrProbe = { ok: false, message: msg };
-                renderLidarrTile();
-                UI.toast(`Lidarr connection failed: ${msg}`, { type: "error" });
-            }, "Checking…");
+            } catch (e) {
+                if (!quiet) UI.toast(e.message, { type: "error" });
+            }
+            tile.removeAttribute("aria-busy");
+            renderLidarrTile();
         }
 
         function renderFfmpegTile() {
@@ -1592,22 +1665,21 @@
             } else if (ffmpegOk === false) {
                 setDot("ffmpegDot", "danger");
                 $("ffmpegState").textContent = "Not working";
-                meta.innerHTML = '<a href="/settings">See how to fix it in Settings</a>';
+                meta.textContent = "See how to fix it";
             } else if (ffmpegOk === null) {
                 setDot("ffmpegDot", "");
                 $("ffmpegState").textContent = "Unknown";
-                meta.innerHTML = '<a href="/settings">Check in Settings</a>';
+                meta.textContent = "Check in Settings";
             }
         }
 
         async function loadHealth() {
-            let ok = null;
+            let audio = {};
             try {
-                const res = await fetch("/api/health");
-                const data = await res.json();
-                ok = data && typeof data.ffmpeg_ok === "boolean" ? data.ffmpeg_ok : null;
+                audio = (await UI.fetchJSON("/api/ffmpeg/status")) || {};
             } catch (_) {}
-            ffmpegOk = ok;
+            ffmpegOk = typeof audio.ok === "boolean" ? audio.ok : null;
+            $("audioBanner").hidden = audio.downloads_work !== false;
             renderFfmpegTile();
         }
 
@@ -1618,11 +1690,11 @@
                 const mins = Number(c.scheduler_interval) || 0;
                 setDot("schedulerDot", "success");
                 $("schedulerState").textContent = mins ? `Every ${mins} min` : "On";
-                meta.textContent = c.scheduler_auto_download ? "Auto-download on" : "Checks only · auto-download off";
+                meta.textContent = c.scheduler_auto_download ? "Downloads what it finds" : "Finds albums, does not download them";
             } else {
                 setDot("schedulerDot", "");
                 $("schedulerState").textContent = "Off";
-                meta.innerHTML = '<a href="/settings">Turn on in Settings</a>';
+                meta.textContent = "Turn on in Settings";
             }
         }
 
@@ -1719,10 +1791,10 @@
                     data = await res.json();
                 } catch (_) {}
                 if (!res.ok || !data || data.success === false) {
-                    errorMsg = (data && data.message) || `Server returned ${res.status}`;
+                    errorMsg = (data && data.message) || `The app answered with error ${res.status}`;
                 }
             } catch (e) {
-                errorMsg = "Could not reach the server";
+                errorMsg = "The app did not answer";
             }
             addingAlbumIds.delete(id);
             if (!errorMsg) {
@@ -1758,7 +1830,7 @@
         async function undoQueueAdd(id, title) {
             try {
                 const res = await fetch("/api/download/queue/" + id, { method: "DELETE" });
-                if (!res.ok) throw new Error(`Server returned ${res.status}`);
+                if (!res.ok) throw new Error(`The app answered with error ${res.status}`);
                 queuedAlbumIds.delete(id);
                 recentlyAdded.delete(id);
                 updateQueueButtons();
@@ -1814,9 +1886,9 @@
                     try {
                         data = await res.json();
                     } catch (_) {}
-                    if (!res.ok || !data || !data.success) errorMsg = (data && data.message) || `Server returned ${res.status}`;
+                    if (!res.ok || !data || !data.success) errorMsg = (data && data.message) || `The app answered with error ${res.status}`;
                 } catch (e) {
-                    errorMsg = "Could not reach the server";
+                    errorMsg = "The app did not answer";
                 }
                 if (errorMsg) {
                     UI.toast(`Couldn't add albums: ${errorMsg}`, { type: "error" });
@@ -1888,9 +1960,9 @@
                     try {
                         data = await res.json();
                     } catch (_) {}
-                    if (!res.ok || !data || !data.success) errorMsg = (data && data.message) || `Server returned ${res.status}`;
+                    if (!res.ok || !data || !data.success) errorMsg = (data && data.message) || `The app answered with error ${res.status}`;
                 } catch (e) {
-                    errorMsg = "Could not reach the server";
+                    errorMsg = "The app did not answer";
                 }
                 if (errorMsg) {
                     UI.toast(`Couldn't queue albums: ${errorMsg}`, { type: "error" });
@@ -1931,7 +2003,7 @@
             const res = await fetch(`/api/albums/${albumId}/${action}`, { method: "POST" });
             let data = null;
             try { data = await res.json(); } catch (_) {}
-            if (!res.ok || (data && data.success === false)) throw new Error((data && data.message) || `Server returned ${res.status}`);
+            if (!res.ok || (data && data.success === false)) throw new Error((data && data.message) || `The app answered with error ${res.status}`);
         }
 
         async function excludeAlbum(albumId, btn) {
@@ -1977,7 +2049,7 @@
                     albumTracksCache[albumId] = Array.isArray(tracks) ? tracks : [];
                 } catch (e) {
                     if (tracksModalAlbumId !== albumId) return;
-                    list.innerHTML = `<li class="tl-status t-danger" role="alert">${UI.icon("alert-circle")}Failed to load tracks<button type="button" class="ui-btn ui-btn-sm ui-btn-tinted" data-action="retry-tracks">Retry</button></li>`;
+                    list.innerHTML = `<li class="tl-status t-danger" role="alert">${UI.icon("alert-circle")}Could not load the tracks<button type="button" class="ui-btn ui-btn-sm ui-btn-tinted" data-action="retry-tracks">Retry</button></li>`;
                     return;
                 }
             }
@@ -2093,9 +2165,9 @@
                     try {
                         data = await res.json();
                     } catch (_) {}
-                    if (!res.ok || !data || !data.success) errorMsg = (data && data.message) || `Server returned ${res.status}`;
+                    if (!res.ok || !data || !data.success) errorMsg = (data && data.message) || `The app answered with error ${res.status}`;
                 } catch (e) {
-                    errorMsg = "Could not reach the server";
+                    errorMsg = "The app did not answer";
                 }
                 if (!errorMsg) {
                     UI.closeModal("manualDlModal");
@@ -2254,12 +2326,12 @@
                     try {
                         data = await res.json();
                     } catch (_) {}
-                    if (!res.ok || (data && data.success === false)) throw new Error((data && data.message) || `Server returned ${res.status}`);
+                    if (!res.ok || (data && data.success === false)) throw new Error((data && data.message) || `The app answered with error ${res.status}`);
                     UI.toast("Album stopped", { type: "success" });
                     UI.refreshNav();
                     updateStats();
                 } catch (e) {
-                    UI.toast(`Couldn't stop the download: ${e.message === "Failed to fetch" ? "Could not reach the server" : e.message}`, { type: "error" });
+                    UI.toast(`Couldn't stop the download: ${e.message}`, { type: "error" });
                 }
             }, "Stopping…");
         }
@@ -2320,7 +2392,7 @@
             return `<article class="ft-item" id="failedTrack${i}" data-ft="${i}">
                 <div class="ft-head">
                     <div class="ft-title">${UI.icon("music")}<span class="truncate bidi">${esc(track.title)}</span></div>
-                    <div class="t-footnote t-danger failed-track-reason">${esc(track.reason)}</div>
+                    ${ErrorHelp.html(track.reason)}
                 </div>
                 <div class="ft-controls">
                     <div class="ui-input-row">
@@ -2418,7 +2490,7 @@
                     try {
                         data = await res.json();
                     } catch (_) {}
-                    if (!res.ok) throw new Error((data && (data.error || data.message)) || `Server returned ${res.status}`);
+                    if (!res.ok) throw new Error((data && (data.error || data.message)) || `The app answered with error ${res.status}`);
                     const results = (data && data.results) || [];
                     if (!results.length) {
                         resultsDiv.innerHTML = '<div class="ft-note">No results found. Try a different search.</div>';
@@ -2426,7 +2498,7 @@
                     }
                     resultsDiv.innerHTML = `<ul class="ui-list">${results.map((r) => resultHtml(r)).join("")}</ul>`;
                 } catch (e) {
-                    resultsDiv.innerHTML = `<div class="ft-note t-danger" role="alert">${UI.icon("alert-circle")}Search failed. ${esc(e.message === "Failed to fetch" ? "Could not reach the server." : e.message)}</div>`;
+                    resultsDiv.innerHTML = `<div class="ft-note t-danger" role="alert">${UI.icon("alert-circle")}Search failed. ${esc(e.message)}</div>`;
                 }
             }, "Searching…");
         }
@@ -2539,13 +2611,13 @@
                     data = await res.json();
                 } catch (_) {}
                 ok = !!(res.ok && data && data.success);
-                if (!ok) message = (data && data.message) || `Server returned ${res.status}`;
+                if (!ok) message = (data && data.message) || `The app answered with error ${res.status}`;
             } catch (e) {
-                message = "Could not reach the server";
+                message = "The app did not answer";
             }
             if (ok) {
                 item.classList.add("is-resolved", "resolved");
-                item.querySelector(".failed-track-reason").textContent = "";
+                item.querySelector(".ui-why").remove();
                 status.className = "ft-status t-success";
                 status.innerHTML = `${UI.icon("check-circle")}Downloaded successfully`;
                 status.tabIndex = -1;
@@ -2623,7 +2695,8 @@
                 chip.addEventListener("click", () => setSort(chip.dataset.sort));
             });
 
-            $("checkConnBtn").addEventListener("click", (e) => testConnection(e.currentTarget));
+            $("lidarrTile").addEventListener("click", () => testConnection());
+            $("lidarrBannerBtn").addEventListener("click", (e) => retryLidarr(e.currentTarget));
             $("syncBtn").addEventListener("click", (e) => refreshLibrary(e.currentTarget));
             $("downloadAllBtn").addEventListener("click", (e) => downloadAllMissing(e.currentTarget));
             $("loadMoreBtn").addEventListener("click", loadMore);
@@ -2738,10 +2811,11 @@
             loadHealth();
             updateStats();
             refreshSyncStatus();
+            testConnection(true);
             if (!document.hidden) connectSSE();
             UI.poll(updateStats, 10000, { immediate: false });
             UI.poll(updateQueueEta, 60000);
-            UI.poll(refreshSyncStatus, 60000, { immediate: false });
+            UI.poll(refreshSyncStatus, () => (syncState && syncState.status === "running" ? 5000 : 60000), { immediate: false });
             loadRetryParam();
         }
 
