@@ -45,6 +45,7 @@ Run after any changes to templates or static assets:
 
 Run with `agent-browser` after changes to frontend JavaScript or template logic:
 
+- [ ] **Settings page**: One section at a time; "Show advanced settings" reveals the rest, a changed advanced setting is always visible, search finds hidden ones
 - [ ] **Settings page**: Change scheduler interval, save, reload — value persists
 - [ ] **Settings page**: Toggle scheduler enabled, save, reload — toggle state persists
 - [ ] **Settings page**: Add/remove forbidden words — list updates correctly
@@ -61,8 +62,9 @@ Run with `agent-browser` after changes to frontend JavaScript or template logic:
 - [ ] **Logs page**: Clear all logs — all entries removed
 - [ ] **Logs page**: Filter by log type — only matching entries shown
 - [ ] **Logs page**: Pagination controls work
+- [ ] **Logs page**: "Problems" shows every failure in one list, each with a plain explanation, what to do and the original message under "Technical details"
 - [ ] **Logs page**: All log types render as compact single-line rows (not cards)
-- [ ] **Logs page**: "Track Failures" filter shows per-track failure rows with candidate sub-rows
+- [ ] **Logs page**: "Failed tracks" filter shows per-track failure rows with candidate sub-rows
 - [ ] **Logs page**: Track failure row shows track title, album, artist, track number, timestamp
 - [ ] **Logs page**: Each candidate sub-row shows outcome badge, YouTube title, match score, duration
 - [ ] **Logs page**: Mismatch candidates show AcoustID matched title and score

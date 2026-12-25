@@ -54,6 +54,29 @@
   *Save manual downloads to library* (on by default, or
   `MANUAL_TO_LIBRARY=false`). Off keeps a track fetched by hand in the
   download folder.
+- **Errors say what happened and what to do**: a failed download now shows a
+  plain title (*YouTube is blocking this server*, *The download disk is
+  full*, *Not found on YouTube*...), the way out and, when there is one,
+  a link to the right setting. The original message is under *Technical
+  details*. Used in Logs, Downloads and the failed-tracks dialog.
+- **Logs › Problems**: every failure in one list. A failed track has a
+  *Choose video* link that opens the picker for its album.
+- **Library warnings**: when Lidarr does not answer or ffmpeg does not work,
+  a banner at the top says why and offers the next step, instead of
+  downloads failing one by one.
+- A banner on every page when the app itself stops answering; it goes away
+  when the app is back.
+
+### Changed
+- **Settings show one section at a time**, with the less common options
+  behind *Show advanced settings*. An advanced option you changed stays
+  visible, and search still finds all of them. Descriptions are shorter,
+  and each notification channel is folded with an On / Off badge.
+- **Simpler Library header**: *Sync* and *Download all*. *Explore* is in the
+  navigation, and the connection test is now the Lidarr tile, which also
+  runs by itself when the page opens.
+- Clearer names in Logs (*Album failed*, *Album incomplete*, *Failed
+  tracks*) and Settings (*Check automatically*, *Download what is found*).
 
 ### Fixed
 - **Manual downloads reach the library**: a track fetched by hand stayed in
@@ -139,6 +162,12 @@
 - **Login**: a username or API key with accented letters (e.g. `lucà`)
   gave an error 500 and the account could never sign in; a `next=/\host`
   link after login could send the browser to another site.
+- The Library said *Your library is complete* before the first sync, and
+  *Synced* also when the sync had failed.
+- Lidarr connection errors showed Python exception text; they now say
+  whether the address, the port or the API key is wrong, and never show a
+  user name or password contained in the address.
+- The setup page scrolled sideways on phones.
 
 ## 2.0.2
 

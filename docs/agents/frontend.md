@@ -76,6 +76,16 @@ variables, theme toggles, navigation or Font Awesome**.
 - `static/queue-eta.js` — `QueueEta.describe(data)` turns `/api/queue/eta`
   into headline / detail / hints / explanation (pure, tested under node);
   loaded only by Downloads and Library.
+- `static/explain-error.js` — `ErrorHelp`: turns a stored failure reason into
+  plain words. `describe(text)` → `{title, fix, link, raw}` or `null`,
+  `title(text)` for toasts, `html(text)` for the `.ui-why` block (original
+  message under *Technical details*). First matching rule wins, an unknown
+  message is shown as it is. Pure, tested under node. **A new failure message
+  in Python that users can act on needs a rule here.** Loaded by Library,
+  Downloads, Import and Logs.
+- `app.js` wraps `fetch`: a network failure rejects with a readable message
+  (safe to show after *Could not ...*), and two in a row show the
+  `#uiOffline` banner until a request succeeds. Error toasts stay 9 s.
 - Page motion in `components.css`: cross-document View Transitions
   (`@view-transition`, only without reduced motion) cross-fade the content
   while `.app-sidebar` / `.app-tabbar` stay put (named, no old snapshot), and
@@ -91,8 +101,10 @@ variables, theme toggles, navigation or Font Awesome**.
   `active_page` before including), `templates/_topbar.html` (phone header),
   `templates/_user_menu.html` (account menu in both; set `menu_id`, renders
   only when `AUTH_USER` is set).
-- `templates/index.html` — Library: status tiles, missing-albums grid /
-  list / table, search and sort. Per-album checkboxes drive the floating
+- `templates/index.html` — Library: status tiles (the Lidarr tile is the
+  connection test, also run on load), `#lidarrBanner` / `#audioBanner` when
+  Lidarr or ffmpeg do not work, missing-albums grid / list / table, search
+  and sort. `hasSynced()` separates *never synced* from *library complete*. Per-album checkboxes drive the floating
   **bulk-action bar** (`/api/download/queue/bulk`); `selectedAlbums` Set
   survives view re-renders.
 - `templates/downloads.html` — now-downloading card with per-track states,
@@ -102,8 +114,16 @@ variables, theme toggles, navigation or Font Awesome**.
   rendered at the measured container width (fixed-size labels, tooltips,
   legend, table view). Aggregation is `models.get_insights()`.
 - `templates/logs.html` — download log entries with type filters and
-  inline retry/dismiss/unban.
-- `templates/settings.html` — configuration in anchored sections, incl.
+  inline retry/dismiss/unban. *Problems* is `/api/logs?type=problems`
+  (`models.PROBLEM_LOG_TYPES`); *Choose video* links to
+  `/?retry=<album_id>`.
+- `templates/settings.html` — configuration, one section shown at a time
+  (`openSection()`, the hash is the deep link: `/settings#sec-audio`; search
+  spans every section). Rows marked `data-advanced` hide behind *Show
+  advanced settings* (`localStorage.settingsAdvanced`) unless their value
+  differs from the default (`markAdvancedInUse()`); an invalid field is
+  revealed on Save. Notification channels are `<details class="channel">`
+  with an On / Off badge (`markChannels()`). Sections incl.
   **Appearance** first (accent swatches + native colour picker, aurora
   Covers / My colour / Off; instant saves via `saveAppearance()`, live
   preview by setting `--accent-base` / `data-aura` on `<html>`, rolled back
