@@ -774,9 +774,23 @@ def add_log(
     return log_id
 
 
+PROBLEM_LOG_TYPES = (
+    "album_error", "track_failure", "partial_success",
+    "import_partial", "import_failed",
+)
+
+
 def get_logs(page=1, per_page=50, log_type=None):
     """Return paginated download logs, newest first."""
-    if log_type:
+    if log_type == "problems":
+        where = f"WHERE type IN ({', '.join('?' * len(PROBLEM_LOG_TYPES))})"
+        query = (
+            f"SELECT * FROM download_logs {where}"
+            " ORDER BY timestamp DESC, id DESC LIMIT ? OFFSET ?"
+        )
+        count_query = f"SELECT COUNT(*) FROM download_logs {where}"
+        params = PROBLEM_LOG_TYPES
+    elif log_type:
         query = (
             "SELECT * FROM download_logs"
             " WHERE type = ? ORDER BY timestamp DESC, id DESC"

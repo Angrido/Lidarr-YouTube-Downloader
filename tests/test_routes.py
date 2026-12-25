@@ -207,6 +207,15 @@ class TestLogsRoutes:
         assert data["total"] == 5
         assert len(data["items"]) == 2
 
+    def test_get_logs_problems(self, client):
+        import models
+
+        models.add_log("download_success", 1, "Fine", "Artist", "OK")
+        models.add_log("album_error", 2, "Broken", "Artist", "Disk full")
+        data = client.get("/api/logs?type=problems").get_json()
+        assert data["total"] == 1
+        assert data["items"][0]["album_title"] == "Broken"
+
     def test_dismiss_log(self, client):
         import models
 
