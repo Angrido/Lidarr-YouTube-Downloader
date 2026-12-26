@@ -29,3 +29,7 @@ def test_motion_helpers():
 
 def test_queue_eta_wording():
     _run_node("queue-eta.test.js")
+
+
+def test_error_explanations():
+    _run_node("explain-error.test.js")

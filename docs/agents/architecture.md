@@ -21,13 +21,13 @@
 | `explore_routes.py` | Explore blueprint: the `/explore` page, every `/api/explore/*` route with its rate-limit bucket (`_explore_json`), and the in-memory artist-import runner (`_artist_imports`, `_run_artist_import`) |
 | `notifications.py` | Telegram/Discord webhooks, Ntfy push, Apprise |
 | `auth.py` | Optional login: `before_request` guard, `/login`, `/api/auth/*`, API key, session key in `/config/secret_key` |
-| `external_playlists.py` | Spotify / Deezer / Apple Music / ListenBrainz playlist and album readers for the YouTube page, and the "Add albums to Lidarr" job |
+| `external_playlists.py` | Spotify / Deezer / Apple Music / ListenBrainz playlist and album readers for the Import page, and the "Add albums to Lidarr" job |
 | `config.py` | Config load/save, constants |
 | `scheduler.py` | Scheduled polling/auto-download |
 | `fingerprint.py` | AcoustID fingerprinting via fpcalc/chromaprint |
 | `vpn.py` | Optional gluetun integration: `vpn_proxy_url` → yt-dlp / `requests` proxy for YouTube traffic, control-server client (public IP, status, restart), rotation triggers and the `/api/vpn/{status,test,rotate}` blueprint |
 | `youtube_import.py` | Import blueprint: `/import` page (`/youtube` 301-redirects there, keeping the query), `/api/youtube/playlist/info`, `/api/youtube/playlist/download`, `/api/youtube/recent`, the playlist download runner (`_execute_playlist_download`, shared with Explore imports) and the watched-playlist loop |
-| `manual_download.py` | Manual-download blueprint: `POST /api/download/manual` (retry a failed track, incl. negative-id playlist imports) and `POST /api/album/<id>/track/manual-download` (with live progress), the shared `_manual_dl_core` (download, tag, AcoustID, record, notify, `RefreshArtist`), album path builders and the Lidarr album cache (`_get_album_cached`, also used by the queue routes) |
+| `manual_download.py` | Manual-download blueprint: `POST /api/download/manual` (retry a failed track, incl. negative-id playlist imports) and `POST /api/album/<id>/track/manual-download` (with live progress), the shared `_manual_dl_core` (download, tag, AcoustID, record, move to the library folder like an album run via `_move_track_to_library()` unless `manual_to_library` is off, notify, `RefreshArtist`), album path builders and the Lidarr album cache (`_get_album_cached`, also used by the queue routes) |
 | `download_client.py` | Lidarr download-client bridge: Newznab indexer + SABnzbd client emulation (Flask blueprint) |
 | `logutil.py` | Console log formatting: timestamp + level icon, consecutive-duplicate collapsing |
 | `ytdlp_update.py` | yt-dlp updates without pip (the image has none): `install()` unpacks the PyPI wheels of yt-dlp and its pinned yt-dlp-ejs (SHA-256 checked, paths kept inside) into `/config/ytdlp`; `activate()`, called at the top of `app.py` before anything imports `yt_dlp`, puts that folder first on `sys.path` when it is newer than the image's copy and deletes it otherwise. Used by the startup update and `POST /api/ytdlp/update` (`app._update_ytdlp`) |

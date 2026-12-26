@@ -487,6 +487,17 @@ def test_enqueue_duplicate_ignored():
     assert len(models.get_queue()) == 1
 
 
+def test_queue_fingerprint_sees_a_reorder_and_a_status_change():
+    for album_id in (1, 2, 3):
+        models.enqueue_album(album_id)
+    before = models.queue_fingerprint()
+    models.reorder_queue([3, 1, 2])
+    reordered = models.queue_fingerprint()
+    assert reordered != before
+    models.set_queue_status(3, models.QUEUE_STATUS_DOWNLOADING)
+    assert models.queue_fingerprint() != reordered
+
+
 def test_dequeue_album():
     models.enqueue_album(10)
     models.enqueue_album(20)
@@ -1574,3 +1585,11 @@ def test_count_track_attempts_since():
         )
     assert models.count_track_attempts_since(time.time() - 60) == (2, 1)
     assert models.count_track_attempts_since(time.time() + 60) == (0, 0)
+
+
+def test_get_logs_problems_groups_everything_that_failed():
+    for log_type in (*models.PROBLEM_LOG_TYPES, "download_success", "track_download"):
+        models.add_log(log_type, 1, "A", "A", details="x")
+    result = models.get_logs(log_type="problems")
+    assert result["total"] == len(models.PROBLEM_LOG_TYPES)
+    assert {i["type"] for i in result["items"]} == set(models.PROBLEM_LOG_TYPES)

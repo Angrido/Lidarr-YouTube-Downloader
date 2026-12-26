@@ -148,6 +148,27 @@ def test_search_matches_album(client):
     assert "Daft Punk - Discovery" in body
 
 
+@pytest.mark.parametrize("cached, wanted", [
+    (("Björk", "Début"), ("Bjork", "Debut")),
+    (("Кино", "Группа крови"), ("Кино", "Группа крови")),
+    (("!!!", "Louden Up Now"), ("!!!", "Louden Up Now")),
+])
+def test_search_matches_accents_and_other_scripts(client, monkeypatch, cached, wanted):
+    monkeypatch.setattr(models, "_album_index_key", None)
+    _seed_album(album_id=42, artist=cached[0], title=cached[1])
+    assert download_client._match_album(*wanted)["album_id"] == 42
+
+
+@pytest.mark.parametrize("cached", [
+    ("Кино", "Группа крови"), ("!!!", "Daft Punk Is Playing"), ("米津玄師", "STRAY SHEEP"),
+])
+def test_search_does_not_match_an_unrelated_album(client, monkeypatch, cached):
+    monkeypatch.setattr(models, "_album_index_key", None)
+    _seed_album(album_id=42, artist=cached[0], title=cached[1])
+    assert download_client._match_album("Daft Punk", "") is None
+    assert download_client._match_album("Daft Punk", cached[1]) is None
+
+
 def test_search_no_match_returns_empty(client):
     _seed_album()
     resp = client.get(
@@ -252,6 +273,23 @@ def test_addfile_blocked_after_failed_client_job(client):
     assert resp.get_json()["status"] is False
     assert models.get_queue_length() == 0
     assert not download_client.is_client_album(42)
+
+
+def test_grab_of_an_excluded_album_is_refused(client):
+    _seed_album(album_id=42)
+    models.exclude_album(42, "Discovery", "Daft Punk")
+    nzb = download_client._build_nzb(42, "Daft Punk - Discovery", "music")
+    by_file = client.post(
+        "/api/sabnzbd/api?mode=addfile&apikey=secret&cat=music",
+        data={"name": (io.BytesIO(nzb.encode()), "release.nzb")},
+        content_type="multipart/form-data",
+    )
+    by_url = client.get(
+        "/api/sabnzbd/api?mode=addurl&apikey=secret&name=http://x/get%3Fid%3D42",
+    )
+    assert by_file.get_json()["status"] is False
+    assert by_url.get_json()["status"] is False
+    assert models.get_queue_length() == 0
 
 
 def test_addfile_not_blocked_after_manual_attempt(client):
@@ -473,6 +511,26 @@ def test_run_album_job_stopped_removes_job(client, monkeypatch):
     # blocklist).
     assert download_client._jobs.get(nzo) is None
     assert not download_client.is_client_album(42)
+
+
+def test_run_album_job_stopped_by_the_stall_watchdog_marks_failed(
+    client, monkeypatch,
+):
+    import processing
+
+    download_client.register_grab(42, "X", "music")
+
+    def stalled_run(*a, **kw):
+        processing._stall_stopped_albums.add(42)
+        return {"stopped": True}
+
+    monkeypatch.setattr("processing.process_album_download", stalled_run)
+    download_client.run_album_job(42)
+    jobs = models.get_all_client_jobs()
+    assert [(j["status"], j["error"]) for j in jobs] == [
+        ("failed", "No download progress"),
+    ]
+    assert 42 not in processing._stall_stopped_albums
 
 
 def test_run_album_job_empty_path_marks_failed(client, monkeypatch):
@@ -763,3 +821,13 @@ def test_removing_a_grab_from_the_queue_drops_its_job(client, remove):
     assert all(j["album_id"] != 42 for j in models.get_all_client_jobs())
     # A job that is already running is not touched by the queue buttons.
     assert download_client.is_client_album(43)
+
+
+def test_delete_files_never_removes_the_download_folder_itself(tmp_path, monkeypatch):
+    base = tmp_path / "downloads"
+    (base / "Artist" / "Album").mkdir(parents=True)
+    monkeypatch.setattr(download_client, "DOWNLOAD_DIR", str(base))
+    download_client._safe_rmtree(str(base))
+    assert (base / "Artist" / "Album").is_dir()
+    download_client._safe_rmtree(str(base / "Artist" / "Album"))
+    assert not (base / "Artist" / "Album").exists()

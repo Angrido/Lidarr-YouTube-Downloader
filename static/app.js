@@ -1,10 +1,43 @@
 (function () {
     "use strict";
 
+    var NO_ANSWER = "The app did not answer. Check that it is running, then try again.";
+    var failedRequests = 0;
+    var leavingPage = false;
+
+    function noteReachable(ok) {
+        failedRequests = ok ? 0 : failedRequests + 1;
+        var banner = document.getElementById("uiOffline");
+        var show = failedRequests >= 2 && !leavingPage && !!document.querySelector("[data-nav-queue]");
+        if (!show) {
+            if (banner && ok) banner.remove();
+            return;
+        }
+        if (banner) return;
+        banner = document.createElement("div");
+        banner.id = "uiOffline";
+        banner.className = "ui-offline";
+        banner.setAttribute("role", "alert");
+        banner.innerHTML = '<span class="ui-spinner ui-spinner-sm" aria-hidden="true"></span><span><strong>The app is not answering.</strong> This page may be out of date. Reconnecting…</span>';
+        document.body.appendChild(banner);
+    }
+
+    window.addEventListener("pagehide", function () {
+        leavingPage = true;
+    });
+    window.addEventListener("pageshow", function () {
+        leavingPage = false;
+    });
+
     if (window.fetch && location.pathname !== "/login") {
         var nativeFetch = window.fetch.bind(window);
         window.fetch = function () {
-            return nativeFetch.apply(null, arguments).then(function (res) {
+            return nativeFetch.apply(null, arguments).catch(function (e) {
+                if (!(e instanceof TypeError)) throw e;
+                noteReachable(false);
+                throw new TypeError(NO_ANSWER);
+            }).then(function (res) {
+                noteReachable(true);
                 if (res.status === 401 && res.headers.get("X-Login-Required") === "1") {
                     location.href = "/login?next=" + encodeURIComponent(location.pathname + location.search);
                 }
@@ -156,7 +189,7 @@
         close.addEventListener("click", dismiss);
         el.appendChild(close);
         host.appendChild(el);
-        var duration = opts.duration === undefined ? (type === "error" ? 6000 : 3800) : opts.duration;
+        var duration = opts.duration === undefined ? (type === "error" ? 9000 : 3800) : opts.duration;
         function arm() {
             if (duration > 0) timer = setTimeout(dismiss, duration);
         }
@@ -179,7 +212,12 @@
         var modal = resolveModal(target);
         if (!modal) return;
         if (openModals.indexOf(modal) !== -1) return;
-        modal.__returnFocus = document.activeElement;
+        if (modal.__closeTimer) {
+            clearTimeout(modal.__closeTimer);
+            modal.__closeTimer = null;
+        } else {
+            modal.__returnFocus = document.activeElement;
+        }
         modal.classList.remove("is-closing");
         modal.hidden = false;
         modal.style.display = "";
@@ -201,7 +239,10 @@
         if (!modal || modal.hidden) return;
         var idx = openModals.indexOf(modal);
         if (idx !== -1) openModals.splice(idx, 1);
+        if (modal.__closeTimer && !immediate) return;
+        clearTimeout(modal.__closeTimer);
         function finish() {
+            modal.__closeTimer = null;
             modal.hidden = true;
             modal.classList.remove("is-closing", "active", "show", "open");
             modal.setAttribute("aria-hidden", "true");
@@ -215,7 +256,7 @@
             return;
         }
         modal.classList.add("is-closing");
-        setTimeout(finish, 200);
+        modal.__closeTimer = setTimeout(finish, 200);
     }
 
     function prefersReducedMotion() {
@@ -287,6 +328,57 @@
         }
         var themeBtn = t && t.closest ? t.closest("[data-theme-toggle]") : null;
         if (themeBtn) cycleTheme();
+    });
+
+    function setUserMenu(wrap, open) {
+        var btn = wrap.querySelector(".app-user-btn");
+        var menu = wrap.querySelector(".app-user-menu");
+        if (!btn || !menu) return;
+        btn.setAttribute("aria-expanded", open ? "true" : "false");
+        menu.hidden = !open;
+    }
+
+    function closeUserMenus(except) {
+        document.querySelectorAll("[data-user-menu]").forEach(function (wrap) {
+            if (wrap !== except) setUserMenu(wrap, false);
+        });
+    }
+
+    function signOut(btn) {
+        setBusy(btn, true, "Signing out…");
+        fetchJSON("/api/auth/logout", { method: "POST" }).then(function () {
+            location.href = "/login";
+        }, function () {
+            setBusy(btn, false);
+            toast("Could not sign out: the app did not answer. Try again.", { type: "error" });
+        });
+    }
+
+    document.addEventListener("click", function (e) {
+        var t = e.target && e.target.closest ? e.target : null;
+        var wrap = t ? t.closest("[data-user-menu]") : null;
+        closeUserMenus(wrap);
+        if (!wrap) return;
+        var toggle = t.closest(".app-user-btn");
+        if (toggle) {
+            setUserMenu(wrap, toggle.getAttribute("aria-expanded") !== "true");
+            return;
+        }
+        var out = t.closest("[data-sign-out]");
+        if (out) signOut(out);
+    });
+
+    document.addEventListener("keydown", function (e) {
+        if (e.key !== "Escape") return;
+        var btn = document.querySelector('.app-user-btn[aria-expanded="true"]');
+        if (!btn) return;
+        setUserMenu(btn.closest("[data-user-menu]"), false);
+        btn.focus();
+    });
+
+    document.addEventListener("focusout", function (e) {
+        var wrap = e.target && e.target.closest ? e.target.closest("[data-user-menu]") : null;
+        if (wrap && !(e.relatedTarget && wrap.contains(e.relatedTarget))) setUserMenu(wrap, false);
     });
 
     function confirmDialog(opts) {
@@ -451,6 +543,12 @@
         return d.toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
     }
 
+    function formatSpeed(value) {
+        var s = String(value || "").trim();
+        if (!s || /^n\/?a$/i.test(s) || /unknown/i.test(s)) return "";
+        return s.replace(/([\d.])([KMG]i?B\/s)/, "$1 $2");
+    }
+
     function formatDuration(sec) {
         sec = Math.max(0, Math.round(Number(sec) || 0));
         var h = Math.floor(sec / 3600);
@@ -487,6 +585,7 @@
         if (nav) {
             var indicator = nav.querySelector(".app-nav-indicator");
             var current = nav.querySelector('[aria-current="page"]');
+            if (current) nav.scrollTop = current.offsetTop - nav.clientHeight / 2;
             if (indicator && current) {
                 nav.classList.add("has-indicator");
                 var place = function (el, animate) {
@@ -567,6 +666,7 @@
         poll: poll,
         relativeTime: relativeTime,
         formatDuration: formatDuration,
+        formatSpeed: formatSpeed,
         setTheme: setTheme,
         getTheme: readTheme,
         effectiveTheme: function () {

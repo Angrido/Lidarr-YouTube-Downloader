@@ -7,6 +7,7 @@ download, tag, optionally fingerprint, record and notify through
 ``_manual_dl_core``.
 """
 
+import glob
 import logging
 import os
 import shutil
@@ -24,7 +25,13 @@ from lidarr import lidarr_request, tag_artist
 from metadata import apply_file_extras, create_xml_metadata, tag_audio_file
 from notifications import send_notifications
 import vpn
-from processing import download_process, inline_download, queue_lock
+from processing import (
+    TrackSkippedException,
+    _copy_whole_file,
+    download_process,
+    inline_download,
+    queue_lock,
+)
 from utils import (
     BaseNotMountedError,
     _cleanup_temp_files,
@@ -35,6 +42,7 @@ from utils import (
     _synthetic_album_data,
     _validate_target_path,
     _validate_youtube_url,
+    artist_folder_name,
     check_rate_limit,
     makedirs_safe,
     rate_limit_store,
@@ -215,16 +223,6 @@ def _get_album_cached(album_id):
     return album
 
 
-def _artist_folder_from_album(album_data):
-    """Match processing.py: use Lidarr's artist.path basename when available."""
-    artist_name = album_data.get("artist", {}).get("artistName", "") or "Unknown"
-    lidarr_artist_path_field = album_data.get("artist", {}).get("path", "") or ""
-    lidarr_artist_folder = os.path.basename(
-        lidarr_artist_path_field.rstrip("/\\")
-    )
-    return lidarr_artist_folder or sanitize_filename(artist_name)
-
-
 def _album_folder_from_album(album_data):
     album_title = album_data.get("title", "Unknown")
     release_year = str(album_data.get("releaseDate", ""))[:4]
@@ -239,7 +237,7 @@ def _build_album_paths(album_data, config):
     write_base = _resolve_write_base(config)
     if not write_base:
         return None, [], ""
-    artist_folder = _artist_folder_from_album(album_data)
+    artist_folder = artist_folder_name(album_data.get("artist") or {})
     album_folder = _album_folder_from_album(album_data)
     target_path = os.path.join(write_base, artist_folder, album_folder)
     makedirs_bases = _makedirs_bases_for(target_path, config)
@@ -372,25 +370,30 @@ def _execute_manual_dl_with_progress(
 ):
     if makedirs_bases is None:
         makedirs_bases = _makedirs_bases_for(target_path, config)
+
+    def _drop_manual_download():
+        logger.warning(
+            "Manual download given up, another download is running: %s",
+            track_title,
+        )
+        _log_manual_failure(
+            album_id, album_title, artist_name, track_title, track_num,
+            "another download was still running; try again when it has finished",
+        )
+
     for _ in range(300):
         if not download_process["active"]:
             break
         time.sleep(1)
     else:
-        logger.warning(
-            "Manual download timed out waiting for active download: %s",
-            track_title,
-        )
+        _drop_manual_download()
         return
 
     claimed = False
     try:
         with queue_lock:
             if download_process["active"]:
-                logger.warning(
-                    "Manual download aborted: another download became active: %s",
-                    track_title,
-                )
+                _drop_manual_download()
                 return
             download_process["active"] = True
             claimed = True
@@ -422,6 +425,9 @@ def _execute_manual_dl_with_progress(
             track_state = download_process["tracks"][0]
             track_state["status"] = "failed"
             track_state["error_message"] = str(exc)
+            _log_manual_failure(
+                album_id, album_title, artist_name, track_title, track_num, str(exc),
+            )
             return
         _do_manual_dl(
             youtube_url=youtube_url,
@@ -449,6 +455,18 @@ def _execute_manual_dl_with_progress(
                 download_process["cover_url"] = ""
 
 
+def _log_manual_failure(album_id, album_title, artist_name, track_title, track_num, reason):
+    models.add_log(
+        log_type="track_failure",
+        album_id=album_id,
+        album_title=album_title,
+        artist_name=artist_name,
+        details=f"Manual download failed: {reason}",
+        track_title=track_title,
+        track_number=track_num,
+    )
+
+
 def _do_manual_dl(
     *,
     youtube_url,
@@ -474,6 +492,11 @@ def _do_manual_dl(
         if d["status"] == "downloading":
             track_state["progress_percent"] = d.get("_percent_str", "0%").strip()
             track_state["progress_speed"] = d.get("_speed_str", "N/A").strip()
+            if stopped():
+                raise TrackSkippedException()
+
+    def stopped():
+        return track_state.get("skip") or download_process.get("stop")
 
     ok, message, _http_status, _fp_data = _manual_dl_core(
         youtube_url=youtube_url,
@@ -493,10 +516,15 @@ def _do_manual_dl(
         ),
         on_status=on_status,
         progress_hook=progress_hook,
+        skip_check=stopped,
     )
-    if not ok:
+    if not ok and stopped():
+        track_state["status"] = "skipped"
+        logger.info("Manual download of '%s' stopped", track_title)
+    elif not ok:
         track_state["status"] = "failed"
         track_state["error_message"] = message
+        _log_manual_failure(album_id, album_title, artist_name, track_title, track_num, message)
 
 
 def _execute_manual_dl(
@@ -559,6 +587,7 @@ def _manual_dl_core(
     run_acoustid,
     on_status=None,
     progress_hook=None,
+    skip_check=None,
 ):
     """Download, tag, verify and record one manually picked track.
 
@@ -600,7 +629,11 @@ def _manual_dl_core(
     }
     dl_result = download_youtube_candidate(
         candidate, temp_file, progress_hook=progress_hook,
+        skip_check=skip_check,
     )
+    if dl_result.get("skipped"):
+        _cleanup_temp_files(temp_file)
+        return False, "Stopped", 409, {}
     if not dl_result.get("success"):
         msg = (dl_result.get("error_message") or "Download failed")[:200]
         logger.error("yt-dlp download failed for '%s': %s", track_title, msg)
@@ -646,6 +679,10 @@ def _manual_dl_core(
             album=album_title, duration=dl_result.get("duration_seconds", 0),
         )
         set_permissions(final_file)
+        if album_id > 0 and not _move_track_to_library(
+            final_file, lidarr_album_path, config,
+        ):
+            lidarr_album_path = ""
     except Exception as e:
         logger.error(
             "Post-download processing failed for '%s': %s",
@@ -677,6 +714,40 @@ def _manual_dl_core(
     _refresh_lidarr_artist(album_data, track_title)
 
     return True, f"Track '{track_title}' downloaded successfully", 200, fp_data
+
+
+def _move_track_to_library(final_file, library_folder, config):
+    """Move the track and its sidecars to the library folder, as an album run
+    does. False when they had to stay in the download folder."""
+    folder = os.path.dirname(final_file)
+    if not library_folder or (
+        os.path.realpath(library_folder) == os.path.realpath(folder)
+    ):
+        return True
+    if not config.get("manual_to_library", True):
+        return False
+    stem = glob.escape(os.path.splitext(final_file)[0])
+    files = glob.glob(f"{stem}.*")
+    try:
+        makedirs_safe(library_folder, _makedirs_bases_for(library_folder, config))
+        for path in files:
+            target = os.path.join(library_folder, os.path.basename(path))
+            _copy_whole_file(path, target)
+            set_permissions(target)
+        for path in files:
+            os.remove(path)
+    except OSError as e:
+        logger.error(
+            "Could not move '%s' to %s: %s. It stays in %s",
+            os.path.basename(final_file), library_folder, e, folder,
+        )
+        return False
+    try:
+        os.rmdir(folder)
+        os.rmdir(os.path.dirname(folder))
+    except OSError:
+        pass
+    return True
 
 
 def _record_manual_download(
@@ -849,11 +920,14 @@ def _resolve_track_info(track_title, track_num, album_data, album_id):
                 "Could not fetch tracks from Lidarr for album %s",
                 album_id,
             )
-    for t in tracks:
-        if t.get("title", "").lower() == track_title.lower():
-            track_info = t
-            break
-    return track_info
+    same_title = [
+        t for t in tracks
+        if (t.get("title") or "").lower() == track_title.lower()
+    ]
+    for t in same_title:
+        if _parse_track_number(t.get("trackNumber")) == track_num:
+            return t
+    return same_title[0] if same_title else track_info
 
 
 def _run_manual_acoustid(config, filepath):

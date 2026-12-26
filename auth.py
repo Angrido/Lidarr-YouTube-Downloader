@@ -7,6 +7,7 @@ import urllib.parse
 
 from flask import (
     Blueprint,
+    current_app,
     jsonify,
     redirect,
     render_template,
@@ -16,7 +17,7 @@ from flask import (
 from flask.sessions import SecureCookieSessionInterface
 from werkzeug.security import check_password_hash, generate_password_hash
 
-from config import CONFIG_FILE, load_config, update_config
+from config import CONFIG_ERROR_MESSAGE, CONFIG_FILE, load_config, update_config
 from utils import _json_object, _str_field, check_rate_limit, rate_limit_store
 
 logger = logging.getLogger(__name__)
@@ -32,6 +33,7 @@ PUBLIC_PATHS = frozenset({
     "/favicon.ico", "/health", "/api/health",
 })
 PUBLIC_PREFIXES = ("/static/", "/api/newznab/", "/api/sabnzbd/")
+FIRST_RUN_PATHS = frozenset({"/api/auth/setup"})
 
 
 def _secret_key_path():
@@ -68,10 +70,18 @@ def _env_credentials():
     return None
 
 
+def login_required():
+    value = (os.getenv("AUTH_REQUIRED") or "").strip().lower()
+    return value not in ("false", "0", "no", "off")
+
+
 def auth_settings(cfg=None):
     env = _env_credentials()
     if env:
-        return {"enabled": True, "username": env[0], "from_env": True}
+        return {
+            "enabled": True, "username": env[0], "from_env": True,
+            "required": True,
+        }
     cfg = cfg or load_config()
     enabled = (
         cfg.get("auth_enabled") is True
@@ -82,25 +92,29 @@ def auth_settings(cfg=None):
         "enabled": enabled,
         "username": cfg.get("auth_username") or "",
         "from_env": False,
+        "required": login_required(),
+        "config_error": bool(cfg.get("config_error")),
     }
 
 
 def _password_ok(username, password, cfg=None):
     env = _env_credentials()
     if env:
-        return hmac.compare_digest(username, env[0]) and hmac.compare_digest(
-            password.encode(), env[1].encode(),
-        )
+        return hmac.compare_digest(
+            username.encode(), env[0].encode(),
+        ) and hmac.compare_digest(password.encode(), env[1].encode())
     cfg = cfg or load_config()
     stored_hash = cfg.get("auth_password_hash") or ""
-    if not stored_hash or not hmac.compare_digest(
-        username, cfg.get("auth_username") or "",
-    ):
+    if not stored_hash:
         return False
+    username_ok = hmac.compare_digest(
+        username.encode(), (cfg.get("auth_username") or "").encode(),
+    )
     try:
-        return check_password_hash(stored_hash, password)
+        password_ok = check_password_hash(stored_hash, password)
     except (ValueError, TypeError):
         return False
+    return username_ok and password_ok
 
 
 def _api_key_ok(cfg):
@@ -110,13 +124,20 @@ def _api_key_ok(cfg):
         or ""
     ).strip()
     expected = (cfg.get("auth_api_key") or "").strip()
-    return bool(supplied and expected) and hmac.compare_digest(supplied, expected)
+    return bool(supplied and expected) and hmac.compare_digest(
+        supplied.encode(), expected.encode(),
+    )
 
 
 def _credentials_tag(cfg=None):
     env = _env_credentials()
     secret = env[1] if env else (cfg or load_config()).get("auth_password_hash") or ""
-    return hashlib.sha256(secret.encode()).hexdigest()[:16]
+    if not current_app.secret_key:
+        current_app.secret_key = _load_secret_key()
+    key = current_app.secret_key
+    if isinstance(key, str):
+        key = key.encode()
+    return hmac.new(key, secret.encode(), hashlib.sha256).hexdigest()[:16]
 
 
 def _start_session(username, cfg=None):
@@ -133,6 +154,13 @@ def _session_ok(settings, cfg=None):
     )
 
 
+def signed_in_user(cfg=None):
+    settings = auth_settings(cfg)
+    if settings["enabled"] and _session_ok(settings, cfg):
+        return settings["username"]
+    return ""
+
+
 def _is_public(path):
     return path in PUBLIC_PATHS or path.startswith(PUBLIC_PREFIXES)
 
@@ -144,7 +172,10 @@ def _wants_html():
 
 
 def _safe_next(target):
-    if not target or not target.startswith("/") or target.startswith("//"):
+    if (
+        not target or not target.startswith("/") or target.startswith("//")
+        or "\\" in target
+    ):
         return "/"
     parsed = urllib.parse.urlparse(target)
     if parsed.scheme or parsed.netloc or target.startswith("/login"):
@@ -158,8 +189,9 @@ def require_login():
     cfg = load_config()
     settings = auth_settings(cfg)
     if not settings["enabled"]:
-        return None
-    if _session_ok(settings, cfg) or _api_key_ok(cfg):
+        if not settings["required"] or request.path in FIRST_RUN_PATHS:
+            return None
+    elif _session_ok(settings, cfg) or _api_key_ok(cfg):
         return None
     if _wants_html():
         nxt = request.full_path if request.query_string else request.path
@@ -189,10 +221,16 @@ def init_app(app):
 
 @bp.route("/login")
 def login_page():
-    if not auth_settings()["enabled"]:
+    settings = auth_settings()
+    if not settings["enabled"] and not settings["required"]:
         return redirect("/")
     return render_template(
-        "login.html", next_url=_safe_next(request.args.get("next", "")),
+        "login.html",
+        next_url=_safe_next(request.args.get("next", "")),
+        first_run=not settings["enabled"],
+        config_error=(
+            CONFIG_ERROR_MESSAGE if settings.get("config_error") else ""
+        ),
     )
 
 
@@ -210,9 +248,11 @@ def api_login():
     password = _str_field(data, "password") or ""
     settings = auth_settings()
     if not settings["enabled"]:
+        if settings["required"] and settings["config_error"]:
+            return jsonify({"success": False, "message": CONFIG_ERROR_MESSAGE}), 503
         return jsonify({"success": True, "next": "/"})
     if not _password_ok(username, password):
-        logger.warning("Failed login for '%s' from %s", username[:64], client_ip)
+        logger.warning("Failed login for %r from %s", username[:64], client_ip)
         return jsonify({
             "success": False, "message": "Wrong username or password",
         }), 401
@@ -241,9 +281,55 @@ def api_auth_status():
     })
 
 
-def _validate_credentials(username, password):
+def _username_error(username):
     if not username or len(username) > USERNAME_MAX_LENGTH:
         return "Enter a username (up to 64 characters)."
+    return None
+
+
+class _CurrentPasswordError(Exception):
+    def __init__(self, message, status):
+        super().__init__(message)
+        self.status = status
+
+
+def _require_current_password(cfg, current):
+    if not auth_settings(cfg)["enabled"]:
+        return
+    if not current:
+        raise _CurrentPasswordError("Enter the current password.", 400)
+    if not _password_ok(cfg["auth_username"], current, cfg):
+        raise _CurrentPasswordError("The current password is wrong.", 403)
+
+
+def _save_login(mutate, current):
+    client_ip = request.remote_addr or "unknown"
+    if auth_settings()["enabled"] and not check_rate_limit(
+        f"login:{client_ip}", rate_limit_store, window=60, max_requests=8,
+    ):
+        return jsonify({
+            "success": False, "message": "Too many attempts, wait a minute",
+        }), 429
+
+    def guarded(cfg):
+        _require_current_password(cfg, current)
+        mutate(cfg)
+
+    try:
+        update_config(guarded)
+    except _CurrentPasswordError as e:
+        if e.status == 403:
+            logger.warning("Wrong current password from %s", client_ip)
+        return jsonify({
+            "success": False, "message": str(e), "field": "current_password",
+        }), e.status
+    return None
+
+
+def _validate_credentials(username, password):
+    error = _username_error(username)
+    if error:
+        return error
     if len(password) < MIN_PASSWORD_LENGTH:
         return f"The password needs at least {MIN_PASSWORD_LENGTH} characters."
     return None
@@ -264,13 +350,15 @@ def api_auth_setup():
     data = _json_object()
     username = (_str_field(data, "username") or "").strip()
     password = _str_field(data, "password") or ""
-    current = auth_settings()
-    if current["enabled"] and not password and username:
+    keep_password = auth_settings()["enabled"] and not password and username
+    error = (
+        _username_error(username) if keep_password
+        else _validate_credentials(username, password)
+    )
+    if error:
+        return jsonify({"success": False, "message": error}), 400
+    if keep_password:
         password = None
-    else:
-        error = _validate_credentials(username, password)
-        if error:
-            return jsonify({"success": False, "message": error}), 400
 
     def mutate(cfg):
         cfg["auth_enabled"] = True
@@ -280,7 +368,9 @@ def api_auth_setup():
         if not cfg.get("auth_api_key"):
             cfg["auth_api_key"] = secrets.token_hex(16)
 
-    update_config(mutate)
+    refused = _save_login(mutate, _str_field(data, "current_password") or "")
+    if refused:
+        return refused
     _start_session(username)
     session.permanent = True
     logger.info("Login enabled for '%s'", username)
@@ -294,11 +384,20 @@ def api_auth_disable():
             "success": False,
             "message": "Login is set by AUTH_USERNAME / AUTH_PASSWORD",
         }), 409
+    if login_required():
+        return jsonify({
+            "success": False,
+            "message": "Login is required. Set AUTH_REQUIRED=false to run without it.",
+        }), 409
 
     def mutate(cfg):
         cfg["auth_enabled"] = False
 
-    update_config(mutate)
+    refused = _save_login(
+        mutate, _str_field(_json_object(), "current_password") or "",
+    )
+    if refused:
+        return refused
     logger.info("Login disabled")
     return jsonify({"success": True})
 

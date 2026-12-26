@@ -9,9 +9,10 @@
 ] %}
 <a class="sr-only" href="#main">Skip to content</a>
 <aside class="app-sidebar" aria-label="Primary">
-    <a class="app-brand" href="/" aria-label="Lidarr YouTube Downloader home">
+    <a class="app-brand" href="/">
         <img class="app-brand-mark" src="/static/favicon.svg" alt="" width="32" height="32">
-        <span class="app-brand-text">Lidarr YT<small>Downloader</small></span>
+        <span class="app-brand-text">Lidarr YT <small>Downloader</small></span>
+        <span class="sr-only">, go to the Library</span>
     </a>
     <nav class="app-nav" aria-label="Main">
         <span class="app-nav-indicator" aria-hidden="true"></span>
@@ -24,6 +25,7 @@
         {% endfor %}
     </nav>
     <div class="app-sidebar-foot">
+        {% with menu_id = 'userMenuSide' %}{% include "_user_menu.html" %}{% endwith %}
         <span class="app-version num">v{{ APP_VERSION }}</span>
         <button type="button" class="ui-btn ui-btn-ghost ui-btn-icon ui-btn-sm" data-theme-toggle aria-label="Toggle theme"></button>
     </div>

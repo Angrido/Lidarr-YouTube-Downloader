@@ -10,7 +10,6 @@ import contextvars
 import copy
 import logging
 import os
-import re
 import shutil
 import threading
 import time
@@ -21,7 +20,8 @@ import logutil
 import models
 import vpn
 from config import (
-    load_config, retry_cooldown_seconds, update_config, MIN_MATCH_SCORE_DEFAULT,
+    ConfigFileError, load_config, retry_cooldown_seconds, update_config,
+    MIN_MATCH_SCORE_DEFAULT,
 )
 from models import CandidateOutcome
 from downloader import (
@@ -59,6 +59,7 @@ from notifications import (
 )
 from utils import (
     BaseNotMountedError,
+    artist_folder_name,
     makedirs_safe,
     outside_download_window,
     relax_dir_permissions,
@@ -237,7 +238,11 @@ def _pause_queue_for_full_disk(album_ctx):
             cfg["queue_paused"] = True
             paused_now.append(True)
 
-    update_config(_pause)
+    try:
+        update_config(_pause)
+    except (OSError, ConfigFileError) as e:
+        logger.error("   Download disk is full and the queue could not be paused: %s", e)
+        return
     if not paused_now:
         return
     logger.warning(
@@ -415,11 +420,18 @@ def active_client_album_count():
 
 
 def stop_download(clear_queue=True):
-    """Signal every active download to stop and clear the queue."""
+    """Signal every active download to stop and clear the queue.
+
+    With ``clear_queue=False`` only the album the dashboard shows stops;
+    concurrent Lidarr grabs keep running.
+    """
     with queue_lock:
-        states = [download_process] + [
-            s for s in _active_states.values() if s is not download_process
-        ]
+        if clear_queue:
+            states = [download_process] + [
+                s for s in _active_states.values() if s is not download_process
+            ]
+        else:
+            states = [_displayed_state_locked()]
         for state in states:
             state["stop"] = True
             for track in state.get("tracks", []):
@@ -639,6 +651,7 @@ def process_album_download(
         state["is_client"] = bool(client_grab)
         _active_states[album_id] = state
         _blocked_albums.discard(album_id)
+        _stall_stopped_albums.discard(album_id)
 
     failed_tracks = []
     album = {}
@@ -734,7 +747,7 @@ def process_album_download(
             (
                 img["remoteUrl"]
                 for img in album.get("images", [])
-                if img.get("coverType") == "cover"
+                if img.get("coverType") == "cover" and img.get("remoteUrl")
             ),
             "",
         )
@@ -758,13 +771,7 @@ def process_album_download(
         # its artist.path) so chars like "/" survive as "+" instead of
         # being stripped — e.g. K/DA stays "K+DA" matching Lidarr and
         # avoids duplicate "KDA" folders.
-        lidarr_artist_path_field = album["artist"].get("path", "") or ""
-        lidarr_artist_folder = re.split(
-            r"[/\\]", lidarr_artist_path_field.rstrip("/\\")
-        )[-1]
-        sanitized_artist = sanitize_filename(
-            lidarr_artist_folder or artist_name
-        )
+        sanitized_artist = artist_folder_name(album["artist"])
         sanitized_album = sanitize_filename(album_title)
 
         artist_path = os.path.join(DOWNLOAD_DIR, sanitized_artist)
@@ -795,18 +802,26 @@ def process_album_download(
             )
 
         if len(tracks_to_download) == 0:
+            library_path = ""
             _log_nothing_to_download(
                 album_id, album_title, artist_name, tracks, deferred,
                 album_path,
             )
             if all(t.get("hasFile") for t in tracks):
                 models.remove_missing_album(album_id)
+            elif not client_grab:
+                library_path = _import_leftover_files(
+                    album_id, album_title, artist_name,
+                    cfg.get("lidarr_path", ""), album_path, sanitized_artist,
+                )
             if not client_grab:
                 lidarr_request_with_retry(
                     "command",
                     data={"name": "RefreshArtist", "artistId": artist_id},
                 )
-            skip_path = album_path if _dir_has_audio(album_path) else ""
+            skip_path = library_path or (
+                album_path if _dir_has_audio(album_path) else ""
+            )
             if client_grab and not skip_path:
                 skip_path = _grab_library_folder(
                     album_id, album_title, artist_name, tracks, cfg,
@@ -1018,6 +1033,17 @@ def process_album_download(
             )
             return {"stopped": True}
 
+        if not succeeded_tracks and not failed_tracks:
+            logger.info("   Every track was skipped; nothing to import")
+            models.add_log(
+                log_type="download_skipped",
+                album_id=album_id,
+                album_title=album_title,
+                artist_name=artist_name,
+                details="Every track was skipped",
+            )
+            return {"stopped": True}
+
         vpn.note_album_finished()  # tracks were attempted: this run used the IP
         result = _handle_post_download(
             failed_tracks, succeeded_tracks,
@@ -1074,12 +1100,17 @@ def process_album_download(
             artist_name, album_title, icon=logutil.ICON_DONE,
         )
 
-        _log_import_result(
-            failed_tracks, album_id, album_title, artist_name,
-            total_downloaded_size,
-            album_mbid=album_mbid,
-            cover_url=state.get("cover_url", ""),
-        )
+        if lidarr_album_path and not copy_succeeded:
+            _log_failed_copy(
+                album_id, album_title, artist_name, album_path, lidarr_album_path,
+            )
+        else:
+            _log_import_result(
+                failed_tracks, album_id, album_title, artist_name,
+                total_downloaded_size,
+                album_mbid=album_mbid,
+                cover_url=state.get("cover_url", ""),
+            )
 
         lidarr_request_with_retry(
             "command",
@@ -1100,22 +1131,7 @@ def process_album_download(
             )
 
         if lidarr_path and copy_succeeded and os.path.exists(album_path):
-            # Only this album: the artist folder can hold another album
-            # still waiting for Lidarr or one whose copy failed.
-            try:
-                logger.info(
-                    f"   Cleaning up download folder: {album_path}"
-                )
-                shutil.rmtree(album_path)
-                logger.info("Download folder cleaned up successfully")
-            except Exception as e:
-                logger.warning(
-                    f"Failed to cleanup download folder: {e}"
-                )
-            try:
-                os.rmdir(artist_path)  # only succeeds when nothing else is left
-            except OSError:
-                pass
+            _remove_download_folder(album_path)
 
         return {"success": True, "album_path": lidarr_album_path or album_path}
 
@@ -1163,7 +1179,8 @@ def _dir_has_audio(path):
     """True if the directory exists and contains at least one audio file."""
     try:
         return any(
-            f.lower().endswith(_AUDIO_EXTS) for f in os.listdir(path)
+            f.lower().endswith(_AUDIO_EXTS) and not f.startswith("temp_")
+            for f in os.listdir(path)
         )
     except OSError:
         return False
@@ -3056,6 +3073,18 @@ def _write_cover_art(
             logger.warning("Failed to write cover.jpg to %s: %s", target, exc)
 
 
+def _copy_whole_file(src, dst):
+    """Copy so that ``dst`` never holds half a file (disk full, restart)."""
+    partial = f"{dst}.part"
+    try:
+        shutil.copyfile(src, partial)
+        os.replace(partial, dst)
+    except OSError:
+        if os.path.exists(partial):
+            os.remove(partial)
+        raise
+
+
 def _copy_to_lidarr(
     lidarr_path, album_path, sanitized_artist, album_folder_name,
 ):
@@ -3118,7 +3147,7 @@ def _copy_to_lidarr(
                 src = os.path.join(album_path, item)
                 dst = os.path.join(lidarr_album_path, item)
                 if os.path.isfile(src):
-                    shutil.copyfile(src, dst)
+                    _copy_whole_file(src, dst)
                     logger.info(f"  Copied: {item}")
             set_permissions(lidarr_artist_path)
             logger.info("Files copied to Lidarr folder successfully")
@@ -3134,6 +3163,72 @@ def _copy_to_lidarr(
             )
             return album_path, lidarr_album_path, False
     return album_path, lidarr_album_path, False
+
+
+def _remove_download_folder(album_path):
+    # Only this album: the artist folder can hold another album
+    # still waiting for Lidarr or one whose copy failed.
+    try:
+        logger.info(
+            f"   Cleaning up download folder: {album_path}"
+        )
+        shutil.rmtree(album_path)
+        logger.info("Download folder cleaned up successfully")
+    except Exception as e:
+        logger.warning(
+            f"Failed to cleanup download folder: {e}"
+        )
+    try:
+        os.rmdir(os.path.dirname(album_path))  # only succeeds when nothing else is left
+    except OSError:
+        pass
+
+
+def _log_failed_copy(
+    album_id, album_title, artist_name, album_path, lidarr_album_path,
+):
+    models.add_log(
+        log_type="import_failed",
+        album_id=album_id,
+        album_title=album_title,
+        artist_name=artist_name,
+        details=(
+            f"Downloaded, but the copy to {lidarr_album_path} failed. The files"
+            f" stay in {album_path} and are copied again at the next attempt."
+        ),
+    )
+
+
+def _import_leftover_files(
+    album_id, album_title, artist_name, lidarr_path, album_path, sanitized_artist,
+):
+    """Copy to the library an album an earlier run downloaded but could not
+    copy; returns the library folder, or ``""`` when there is nothing to do.
+
+    A folder that a finished Lidarr grab still owns is left alone: Lidarr
+    imports from there.
+    """
+    if not lidarr_path or not _dir_has_audio(album_path):
+        return ""
+    if os.path.realpath(lidarr_path) == os.path.realpath(DOWNLOAD_DIR):
+        return ""
+    if any(
+        job["album_id"] == album_id and job["status"] == "completed"
+        for job in models.get_all_client_jobs()
+    ):
+        return ""
+    _, library_path, copied = _copy_to_lidarr(
+        lidarr_path, album_path, sanitized_artist, os.path.basename(album_path),
+    )
+    if not copied:
+        _log_failed_copy(
+            album_id, album_title, artist_name, album_path, library_path,
+        )
+        return ""
+    models.set_lidarr_album_path(album_id, 0, library_path)
+    _log_import_result([], album_id, album_title, artist_name, 0)
+    _remove_download_folder(album_path)
+    return library_path
 
 
 def _log_import_result(
@@ -3346,6 +3441,7 @@ STALL_RESTART_GRACE_SECONDS = 300
 _ACTIVE_TRACK_STATUSES = ("pending", "searching", "downloading", "verifying")
 
 _stalls = {}
+_stall_stopped_albums = set()
 
 restart_process = None
 
@@ -3396,6 +3492,11 @@ def check_stalled_downloads(now=None):
                 _restart_after_stall(album_id, state)
                 return
             continue
+        if not any(
+            status in _ACTIVE_TRACK_STATUSES for status, _ in fingerprint[1]
+        ):
+            _stalls.pop(album_id, None)
+            continue
         if seen is None or seen["fingerprint"] != fingerprint:
             _stalls[album_id] = {
                 "fingerprint": fingerprint, "since": now, "stopped_at": None,
@@ -3417,6 +3518,7 @@ def _stop_stalled_album(album_id, state, idle_seconds):
     )
     with queue_lock:
         state["stop"] = True
+        _stall_stopped_albums.add(album_id)
         for track in state.get("tracks", []):
             if track.get("status") in _ACTIVE_TRACK_STATUSES:
                 track["skip"] = True
@@ -3434,6 +3536,14 @@ def _stop_stalled_album(album_id, state, idle_seconds):
             "color": 0xE74C3C,
         },
     )
+
+
+def consume_stall_stop(album_id):
+    with queue_lock:
+        if album_id in _stall_stopped_albums:
+            _stall_stopped_albums.discard(album_id)
+            return True
+        return False
 
 
 def _restart_after_stall(album_id, state):

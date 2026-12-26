@@ -580,6 +580,7 @@
         </div>
     </main>
 
+    <script src="/static/explain-error.js?v={{ APP_VERSION }}" defer></script>
     <script>
         let fetchedEntries = [];
         let fetchedThumbnail = '';
@@ -589,6 +590,8 @@
         let statusPoller = null;
         let statusPollErrors = 0;
         let importRunning = false;
+        let importSeen = false;
+        let importStartedAt = 0;
         const fieldsEdited = { artist: false, album: false };
 
         const $ = (id) => document.getElementById(id);
@@ -790,7 +793,7 @@
 
                     if (!resp.ok || data.error) {
                         if (resp.status === 400) $('urlInput').setAttribute('aria-invalid', 'true');
-                        showFetchError(data.error || ('Failed to fetch info (HTTP ' + resp.status + ').'));
+                        showFetchError(data.error || ('This link could not be read (HTTP ' + resp.status + '). Check it and try again.'));
                         return;
                     }
 
@@ -830,7 +833,7 @@
                     updatePathHint();
                 }, 'Fetching…');
             } catch (e) {
-                showFetchError('Network error: ' + e.message);
+                showFetchError(e.message);
             } finally {
                 $('resultSkeleton').hidden = true;
             }
@@ -979,11 +982,13 @@
                     try { data = (await resp.json()) || {}; } catch (_) {}
 
                     if (!resp.ok || !data.success) {
-                        UI.toast(data.message || ('Failed to start download (HTTP ' + resp.status + ').'), { type: 'error' });
+                        UI.toast(data.message || ('The import could not start (HTTP ' + resp.status + ').'), { type: 'error' });
                         return;
                     }
 
                     importRunning = true;
+                    importSeen = false;
+                    importStartedAt = Date.now();
                     initProgressPanel(selected);
                     $('progressSection').hidden = false;
                     $('progressSection').scrollIntoView({ behavior: scrollBehavior(), block: 'start' });
@@ -992,7 +997,7 @@
                     if (data.message) UI.toast(data.message, { type: 'success' });
                 }, 'Starting…');
             } catch (e) {
-                UI.toast('Network error: ' + e.message, { type: 'error' });
+                UI.toast(e.message, { type: 'error' });
             }
             updateSelectCount();
         }
@@ -1073,7 +1078,7 @@
                 case 'verifying': return 'Verifying…';
                 case 'fingerprinting': return 'Fingerprinting…';
                 case 'done': return t.youtube_title || 'Done';
-                case 'failed': return t.error_message || 'Failed';
+                case 'failed': return ErrorHelp.title(t.error_message);
                 case 'skipped': return 'Skipped';
                 default: return 'Waiting';
             }
@@ -1092,7 +1097,7 @@
             const text = metaText(t, s);
             if (meta.textContent !== text) {
                 meta.textContent = text;
-                meta.title = text;
+                meta.title = s === 'failed' ? (t.error_message || text) : text;
             }
             meta.classList.toggle('t-danger', s === 'failed');
             const bar = $('tpp-' + i);
@@ -1114,16 +1119,19 @@
             stopBtn.innerHTML = UI.icon('stop') + '<span>Stop</span>';
         }
 
-        function finishProgress(done, total) {
+        function finishProgress(saved, total) {
+            const summary = saved + '/' + total + ' tracks downloaded';
             stopStreams();
             setProgress(100);
-            $('progLabel').textContent = 'Complete — ' + done + '/' + total + ' tracks';
-            setProgIcon('done');
+            $('progLabel').textContent = 'Finished — ' + summary;
+            setProgIcon(saved === total ? 'done' : 'error');
             restoreDownloadButton();
             resetStopButton();
             $('stopBtn').hidden = true;
             $('againBtn').hidden = false;
-            UI.toast('Import complete: ' + done + '/' + total + ' tracks.', { type: 'success' });
+            UI.toast('Import finished: ' + summary + '.', {
+                type: saved === total ? 'success' : saved ? 'warning' : 'error',
+            });
             UI.refreshNav();
             loadRecentImports();
         }
@@ -1148,7 +1156,9 @@
         function applyStatus(st) {
             const tracks = st.tracks || [];
 
+            if (st.active) importSeen = true;
             if (!st.active && !tracks.length) return;
+            if (!importSeen && Date.now() - importStartedAt < 3000) return;
 
             const done = tracks.filter((t) => ['done', 'failed', 'skipped'].includes(t.status)).length;
             const total = tracks.length;
@@ -1160,7 +1170,7 @@
 
             if (!st.active && total > 0) {
                 tracks.forEach(renderTrack);
-                finishProgress(done, total);
+                finishProgress(tracks.filter((t) => t.status === 'done').length, total);
                 return;
             } else if (!st.active) {
                 return;

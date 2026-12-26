@@ -145,6 +145,18 @@ def test_send_discord_sends_plain_message(
 
 @patch("notifications.requests.post")
 @patch("notifications.load_config")
+def test_discord_text_never_pings_and_fits_the_limit(
+    mock_cfg, mock_post, mock_config
+):
+    mock_cfg.return_value = mock_config
+    notifications.send_discord("@everyone " + "x" * 3000, log_type="album_error")
+    payload = mock_post.call_args.kwargs["json"]
+    assert payload["allowed_mentions"] == {"parse": []}
+    assert len(payload["content"]) == 2000
+
+
+@patch("notifications.requests.post")
+@patch("notifications.load_config")
 def test_send_discord_sends_embed(mock_cfg, mock_post, mock_config):
     mock_cfg.return_value = mock_config
     embed = {
@@ -353,6 +365,26 @@ def test_send_telegram_uses_sendphoto_when_photo_url(
     assert payload["photo"] == "https://img.example.com/cover.jpg"
     assert payload["caption"] == "caption body"
     assert payload["parse_mode"] == "MarkdownV2"
+
+
+@patch("notifications.requests.post")
+@patch("notifications.load_config")
+def test_send_telegram_falls_back_to_text_when_the_photo_is_refused(
+    mock_cfg, mock_post, mock_config
+):
+    mock_cfg.return_value = mock_config
+    mock_post.side_effect = [
+        MagicMock(status_code=400, text="wrong file identifier/HTTP URL specified"),
+        MagicMock(status_code=200),
+    ]
+    notifications.send_telegram(
+        "body", log_type="album_error", parse_mode="MarkdownV2",
+        photo_url="https://img.example.com/gone.jpg",
+    )
+    photo, text = mock_post.call_args_list
+    assert photo.args[0].endswith("/sendPhoto")
+    assert text.args[0].endswith("/sendMessage")
+    assert text.kwargs["json"]["text"] == "body"
 
 
 @patch("notifications.requests.post")

@@ -9,6 +9,7 @@ import urllib.parse
 import requests
 
 from config import load_config
+from utils import url_hostname
 from version import USER_AGENT
 
 logger = logging.getLogger(__name__)
@@ -45,7 +46,7 @@ _SHORT_LINK_HOSTS = frozenset({
 })
 _COVER_HOST_SUFFIXES = (
     ".scdn.co", ".spotifycdn.com", ".dzcdn.net", ".mzstatic.com",
-    "coverartarchive.org", ".archive.org",
+    ".coverartarchive.org", ".archive.org",
 )
 _NEXT_DATA_RE = re.compile(
     r'<script[^>]+id="__NEXT_DATA__"[^>]*>(.*?)</script>', re.S,
@@ -68,10 +69,7 @@ class ExternalPlaylistError(Exception):
 
 
 def _host(url):
-    try:
-        return (urllib.parse.urlparse(url).hostname or "").lower()
-    except ValueError:
-        return ""
+    return url_hostname(url)
 
 
 def is_cover_url(url):

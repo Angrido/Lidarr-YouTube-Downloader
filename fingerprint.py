@@ -85,15 +85,14 @@ def _lookup_acoustid(api_key, duration, fingerprint):
         r = requests.post(
             ACOUSTID_API_URL, data=params, headers=ACOUSTID_HEADERS, timeout=15
         )
-        if not r.ok:
-            logger.warning(
-                "AcoustID API returned %d: %s",
-                r.status_code, r.text[:300],
-            )
-            r.raise_for_status()
-        data = r.json()
-        if data.get("status") != "ok":
-            error = data.get("error", {})
+        try:
+            data = r.json()
+        except ValueError:
+            data = {}
+        if not r.ok or data.get("status") != "ok":
+            error = data.get("error")
+            if not isinstance(error, dict):
+                error = {"message": f"HTTP {r.status_code}: {r.text[:300]}"}
             if error.get("code") == 4:
                 _api_key_invalid = api_key
                 logger.error(

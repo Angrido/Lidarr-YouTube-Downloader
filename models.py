@@ -774,9 +774,23 @@ def add_log(
     return log_id
 
 
+PROBLEM_LOG_TYPES = (
+    "album_error", "track_failure", "partial_success",
+    "import_partial", "import_failed",
+)
+
+
 def get_logs(page=1, per_page=50, log_type=None):
     """Return paginated download logs, newest first."""
-    if log_type:
+    if log_type == "problems":
+        where = f"WHERE type IN ({', '.join('?' * len(PROBLEM_LOG_TYPES))})"
+        query = (
+            f"SELECT * FROM download_logs {where}"
+            " ORDER BY timestamp DESC, id DESC LIMIT ? OFFSET ?"
+        )
+        count_query = f"SELECT COUNT(*) FROM download_logs {where}"
+        params = PROBLEM_LOG_TYPES
+    elif log_type:
         query = (
             "SELECT * FROM download_logs"
             " WHERE type = ? ORDER BY timestamp DESC, id DESC"
@@ -1029,8 +1043,8 @@ def get_queued_entries():
 def queue_fingerprint():
     """Cheap summary of download_queue: changes whenever the queue's rows change."""
     row = db.get_db().execute(
-        "SELECT COUNT(*), COALESCE(SUM(position), 0), COALESCE(MAX(id), 0),"
-        " COALESCE(SUM(status = 'active'), 0), COALESCE(SUM(force), 0)"
+        "SELECT COUNT(*), COALESCE(SUM(position * id), 0), COALESCE(MAX(id), 0),"
+        " COALESCE(SUM(status = 'downloading'), 0), COALESCE(SUM(force), 0)"
         " FROM download_queue"
     ).fetchone()
     return tuple(row)
@@ -1459,6 +1473,7 @@ def count_cached_missing_albums():
     conn = db.get_db()
     row = conn.execute(
         "SELECT COUNT(*) FROM missing_albums_cache"
+        " WHERE album_id NOT IN (SELECT album_id FROM excluded_albums)"
     ).fetchone()
     return row[0] if row else 0
 

@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
     {% include "_head.html" %}
-    <title>Sign in — Lidarr YouTube Downloader</title>
+    <title>{{ "Settings unreadable" if config_error else "Create your login" if first_run else "Sign in" }} — Lidarr YouTube Downloader</title>
     <style>
         .login-body {
             display: flex;
@@ -38,6 +38,12 @@
             box-shadow: var(--shadow-2);
         }
 
+        .login-lede {
+            max-width: 36ch;
+            margin-top: var(--sp-2);
+            color: var(--text-2);
+        }
+
         .login-form {
             display: flex;
             flex-direction: column;
@@ -63,8 +69,15 @@
         <header class="login-head">
             <img class="login-mark" src="/static/favicon.svg" alt="" width="56" height="56">
             <p class="t-eyebrow">Lidarr YouTube Downloader</p>
-            <h1 class="t-title2">Sign in</h1>
+            <h1 class="t-title2">{{ "Settings unreadable" if config_error else "Create your login" if first_run else "Sign in" }}</h1>
+            {% if first_run and not config_error %}<p class="t-subhead login-lede">Choose the username and password that protect this app. Lidarr&#39;s Newznab / SABnzbd connection keeps working without it.</p>{% endif %}
         </header>
+        {% if config_error %}
+        <div class="ui-callout ui-callout-danger" role="alert">
+            <svg class="ico" aria-hidden="true"><use href="/static/icons.svg#i-alert"></use></svg>
+            <div class="ui-callout-body"><p class="ui-callout-text">{{ config_error }}</p></div>
+        </div>
+        {% else %}
         <div class="ui-card ui-card-lg">
             <form class="login-form" id="loginForm" novalidate>
                 <div class="ui-field">
@@ -73,34 +86,76 @@
                 </div>
                 <div class="ui-field">
                     <label class="ui-label" for="password">Password</label>
-                    <input type="password" class="ui-input ui-input-lg" id="password" name="password" autocomplete="current-password" required>
+                    <input type="password" class="ui-input ui-input-lg" id="password" name="password" autocomplete="{{ 'new-password' if first_run else 'current-password' }}"{% if first_run %} minlength="8" aria-describedby="passwordHint"{% endif %} required>
+                    {% if first_run %}<p class="ui-hint" id="passwordHint">At least 8 characters.</p>{% endif %}
                 </div>
+                {% if first_run %}
+                <div class="ui-field">
+                    <label class="ui-label" for="passwordConfirm">Repeat password</label>
+                    <input type="password" class="ui-input ui-input-lg" id="passwordConfirm" name="passwordConfirm" autocomplete="new-password" required>
+                </div>
+                {% else %}
                 <label class="login-remember">
                     <span class="ui-check"><input type="checkbox" id="remember" checked><span class="ui-check-box"></span></span>
                     <span>Keep me signed in for 30 days</span>
                 </label>
+                {% endif %}
                 <p class="ui-error-text" id="loginError" role="alert" hidden></p>
                 <button type="submit" class="ui-btn ui-btn-primary ui-btn-lg" id="loginBtn">
-                    <svg class="ico" aria-hidden="true"><use href="/static/icons.svg#i-unlock"></use></svg><span>Sign in</span>
+                    <svg class="ico" aria-hidden="true"><use href="/static/icons.svg#i-unlock"></use></svg><span>{{ "Create login" if first_run else "Sign in" }}</span>
                 </button>
             </form>
         </div>
+        {% endif %}
     </main>
+    {% if not config_error %}
     <script>
         (function () {
             var form = document.getElementById('loginForm');
             var errorBox = document.getElementById('loginError');
             var nextUrl = {{ next_url|tojson }};
+            var firstRun = {{ first_run|tojson }};
+            function fail(message, field) {
+                errorBox.textContent = message;
+                errorBox.hidden = false;
+                if (!field) return;
+                field.setAttribute('aria-invalid', 'true');
+                field.focus();
+                field.select();
+            }
+            form.addEventListener('input', function (e) {
+                e.target.removeAttribute('aria-invalid');
+            });
             form.addEventListener('submit', function (e) {
                 e.preventDefault();
                 var username = document.getElementById('username').value.trim();
                 var password = document.getElementById('password').value;
                 if (!username || !password) {
-                    errorBox.textContent = 'Enter your username and password.';
-                    errorBox.hidden = false;
+                    fail('Enter your username and password.', document.getElementById(username ? 'password' : 'username'));
+                    return;
+                }
+                if (firstRun && password.length < 8) {
+                    fail('The password needs at least 8 characters.', document.getElementById('password'));
+                    return;
+                }
+                if (firstRun && password !== document.getElementById('passwordConfirm').value) {
+                    fail('The passwords do not match.', document.getElementById('passwordConfirm'));
                     return;
                 }
                 errorBox.hidden = true;
+                if (firstRun) {
+                    UI.guard(document.getElementById('loginBtn'), function () {
+                        return UI.fetchJSON('/api/auth/setup', {
+                            method: 'POST',
+                            body: { username: username, password: password },
+                        }).then(function () {
+                            window.location.replace(nextUrl || '/');
+                        }, function (err) {
+                            fail(err.message || 'Could not create the login.');
+                        });
+                    }, 'Creating…');
+                    return;
+                }
                 UI.guard(document.getElementById('loginBtn'), function () {
                     return UI.fetchJSON('/api/auth/login', {
                         method: 'POST',
@@ -113,13 +168,12 @@
                     }).then(function (data) {
                         window.location.replace((data && data.next) || '/');
                     }, function (err) {
-                        errorBox.textContent = err.message || 'Sign in failed.';
-                        errorBox.hidden = false;
-                        document.getElementById('password').select();
+                        fail(err.message || 'Sign in failed.', document.getElementById('password'));
                     });
                 }, 'Signing in…');
             });
         })();
     </script>
+    {% endif %}
 </body>
 </html>

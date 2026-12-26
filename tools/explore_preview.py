@@ -16,6 +16,7 @@ os.environ["DOWNLOAD_PATH"] = os.path.join(_tmp, "downloads")
 os.environ["LIDARR_PATH"] = os.path.join(_tmp, "music")
 os.environ.setdefault("LIDARR_URL", "http://lidarr.invalid:8686")
 os.environ.setdefault("LIDARR_API_KEY", "preview")
+os.environ.setdefault("AUTH_REQUIRED", "false")
 
 import config  # noqa: E402
 
@@ -482,6 +483,7 @@ def seed_demo(base_url):
     formats = ["251 · webm · 160 kbps", "140 · m4a · 128 kbps", "774 · webm · 256 kbps", "141 · m4a · 256 kbps"]
     conn = __import__("db").get_db()
     history = [(i, d) for i, d in zip((100, 107, 109, 110, 112, 114, 115, 113, 108, 111), (0.1, 0.4, 1.2, 2.5, 3.1, 5.3, 7.8, 11.2, 16.5, 24.0))]
+    failure_reasons = ("No suitable YouTube match found", "HTTP Error 429: Too Many Requests")
     for idx, days_ago in history:
         album = by_id[101 + (idx - 100)]
         total = album["statistics"]["trackCount"]
@@ -492,7 +494,7 @@ def seed_demo(base_url):
                 artist_name=album["artist"]["artistName"],
                 track_title=SONG_TITLES[(n + idx) % len(SONG_TITLES)], track_number=n + 1,
                 success=ok,
-                error_message="" if ok else "No candidate passed verification",
+                error_message="" if ok else failure_reasons[n % len(failure_reasons)],
                 youtube_url=f"https://music.youtube.com/watch?v=h{idx:03d}{n:06d}"[:43],
                 youtube_title=SONG_TITLES[(n + idx) % len(SONG_TITLES)],
                 match_score=0.86 + ((n * 7 + idx) % 13) / 100,

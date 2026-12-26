@@ -39,6 +39,7 @@ from config import (
     AUTH_CONFIG_KEYS,
     SECRET_CONFIG_KEYS,
     SECRET_MASK,
+    ConfigFileError,
     coerce_config_value,
     load_config,
     update_config,
@@ -77,6 +78,7 @@ import manual_download
 import queue_eta
 from utils import (
     DOWNLOAD_DIR,
+    ImageFetchError,
     InvalidRequestBody,
     _is_safe_stream_url,
     _json_object,
@@ -85,6 +87,7 @@ from utils import (
     _validate_youtube_url,
     _YtdlpSilentLogger,
     check_rate_limit,
+    fetch_image,
     format_bytes,
     host_is_allowed,
     parse_allowed_hosts,
@@ -115,6 +118,19 @@ app.register_blueprint(youtube_import.bp)
 app.register_blueprint(explore_routes.bp)
 app.register_blueprint(manual_download.bp)
 app.register_blueprint(vpn.bp)
+
+
+@app.errorhandler(ConfigFileError)
+def _config_file_error(exc):
+    message = str(exc)
+    return jsonify({"success": False, "message": message, "error": message}), 503
+
+
+@app.errorhandler(OverflowError)
+def _number_out_of_range(exc):
+    logger.warning("Refused %s: %s", request.path, exc)
+    message = "A number in the request is out of range"
+    return jsonify({"success": False, "message": message, "error": message}), 400
 
 
 @app.errorhandler(InvalidRequestBody)
@@ -173,6 +189,13 @@ def _reject_cross_site_writes():
 auth.init_app(app)
 
 
+@app.after_request
+def _security_headers(response):
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("Referrer-Policy", "same-origin")
+    return response
+
+
 def _is_album_id(value):
     return type(value) is int and value > 0
 
@@ -222,6 +245,7 @@ def inject_version():
         "APP_VERSION": VERSION,
         "UI_ACCENT": cfg.get("ui_accent", "#7c5cff"),
         "UI_AURA_MODE": cfg.get("ui_aura_mode", "cover"),
+        "AUTH_USER": auth.signed_in_user(cfg),
     }
 
 
@@ -893,11 +917,12 @@ def api_exclude_album(album_id):
         return jsonify({"success": False, "message": "Album not found"}), 404
     with queue_lock:
         downloading = download_process.get("album_id") == album_id
-    if downloading:
+    if downloading or processing.is_album_active(album_id):
         return jsonify(
             {"success": False, "message": "The album is downloading now"}
         ), 409
     models.exclude_album(album_id, album["title"], album["artist_name"])
+    download_client.cancel_queued(album_id)
     return jsonify({"success": True})
 
 
@@ -1257,10 +1282,19 @@ def api_download(album_id):
         current_id = download_process.get("album_id")
     if current_id == album_id:
         return jsonify({"success": False, "message": "Already in queue or downloading"})
+    if models.is_album_excluded(album_id):
+        return jsonify({"success": False, "message": "This album is set to never download"}), 409
     added = models.enqueue_album(album_id, force=True)
     if added:
         return jsonify({"success": True, "queued": True})
     return jsonify({"success": False, "message": "Already in queue or downloading"})
+
+
+def _queued_album_ids():
+    return [
+        row["album_id"] for row in models.get_queue()
+        if row["status"] == models.QUEUE_STATUS_QUEUED
+    ]
 
 
 @app.route("/api/download/stop", methods=["POST"])
@@ -1278,7 +1312,10 @@ def api_download_stop():
                 {"success": False, "message": "clear_queue must be a boolean"}
             ), 400
         clear_queue = body["clear_queue"]
+    queued = _queued_album_ids() if clear_queue else []
     stop_download(clear_queue=clear_queue)
+    for album_id in queued:
+        download_client.cancel_queued(album_id)
     return jsonify({"success": True})
 
 
@@ -1497,6 +1534,8 @@ def api_add_to_queue():
         ), 400
     with queue_lock:
         current_id = download_process.get("album_id")
+    if models.is_album_excluded(album_id):
+        return jsonify({"success": False, "message": "This album is set to never download"}), 409
     if current_id != album_id:
         models.enqueue_album(album_id, force=True)
     return jsonify({"success": True, "queue_length": models.get_queue_length()})
@@ -1521,7 +1560,10 @@ def api_add_to_queue_bulk():
     with queue_lock:
         current_id = download_process.get("album_id")
     for album_id in album_ids:
-        if _is_album_id(album_id) and album_id != current_id:
+        if (
+            _is_album_id(album_id) and album_id != current_id
+            and not models.is_album_excluded(album_id)
+        ):
             if models.enqueue_album(album_id, force=True):
                 added += 1
     return jsonify(
@@ -1542,10 +1584,7 @@ def api_remove_from_queue(album_id):
 
 @app.route("/api/download/queue/clear", methods=["POST"])
 def api_clear_queue():
-    queued = [
-        row["album_id"] for row in models.get_queue()
-        if row["status"] == models.QUEUE_STATUS_QUEUED
-    ]
+    queued = _queued_album_ids()
     models.clear_queue(include_active=False)
     for album_id in queued:
         download_client.cancel_queued(album_id)
@@ -1560,8 +1599,10 @@ def api_pause_queue():
 @app.route("/api/download/queue/reorder", methods=["PUT"])
 def api_reorder_queue():
     new_order = _json_object().get("queue", [])
-    if not isinstance(new_order, list):
-        return jsonify({"success": False, "message": "queue must be a list"}), 400
+    if not isinstance(new_order, list) or not all(map(_is_album_id, new_order)):
+        return jsonify(
+            {"success": False, "message": "queue must be a list of album ids"}
+        ), 400
     models.reorder_queue(new_order)
     return jsonify({"success": True})
 
@@ -2095,7 +2136,12 @@ def api_youtube_stream():
             return _text_error("Could not load this video for preview", 500)
 
     range_header = request.headers.get("Range")
-    return _proxy_audio_stream(audio_url, http_headers, range_header)
+    response = app.make_response(
+        _proxy_audio_stream(audio_url, http_headers, range_header),
+    )
+    if response.status_code >= 400:
+        _audio_stream_cache.pop(url, None)
+    return response
 
 
 def _proxy_audio_stream(sanitized_url, http_headers, range_header):
@@ -2117,6 +2163,10 @@ def _proxy_audio_stream(sanitized_url, http_headers, range_header):
             timeout=30,
             proxies=vpn.requests_proxies(),
         )
+        if upstream.status_code >= 400:
+            upstream.close()
+            logger.warning("Stream proxy: YouTube answered HTTP %d", upstream.status_code)
+            return _text_error("Stream unavailable", 502)
         resp_headers = {
             "Content-Type": upstream.headers.get("Content-Type", "audio/webm"),
             "Accept-Ranges": "bytes",
@@ -2150,61 +2200,32 @@ def _sanitize_stream_url(stream_url):
     )
 
 
-_THUMBNAIL_MAX_REDIRECTS = 3
-
-
 @app.route("/api/thumbnail")
 def api_thumbnail_proxy():
     """Proxy a thumbnail image through the server to avoid CORS/hotlink issues."""
-    import requests as http_requests
-
     url = request.args.get("url", "").strip()
     if not url:
         return _text_error("Missing url", 400)
-    if not _is_safe_stream_url(url):
-        return _text_error("Invalid thumbnail URL", 400)
     try:
-        for _ in range(_THUMBNAIL_MAX_REDIRECTS + 1):
-            resp = http_requests.get(
-                url,
-                timeout=10,
-                stream=True,
-                allow_redirects=False,
-                headers={
-                    "User-Agent": (
-                        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-                        "AppleWebKit/537.36 (KHTML, like Gecko) "
-                        "Chrome/120.0.0.0 Safari/537.36"
-                    ),
-                    "Referer": "https://music.youtube.com/",
-                    "Accept": "image/webp,image/apng,image/*,*/*;q=0.8",
-                },
-            )
-            if not resp.is_redirect:
-                break
-            url = urllib.parse.urljoin(url, resp.headers.get("Location", ""))
-            resp.close()
-            if not _is_safe_stream_url(url):
-                return _text_error("Invalid thumbnail URL", 400)
-        content_type = resp.headers.get("Content-Type", "image/jpeg")
-        if resp.status_code != 200 or not content_type.startswith("image/"):
-            logger.debug(
-                "Thumbnail proxy upstream %d (%s) for %s",
-                resp.status_code, content_type[:40], url[:120],
-            )
-            return _text_error("Failed to fetch thumbnail", 502)
-        return Response(
-            resp.content,
-            status=200,
-            headers={
-                "Content-Type": content_type,
-                "Cache-Control": "public, max-age=86400",
-                "X-Content-Type-Options": "nosniff",
-            },
+        body, mime = fetch_image(url, _is_safe_stream_url)
+    except ImageFetchError as e:
+        logger.debug("Thumbnail proxy refused %s: %s", url[:120], e)
+        return _text_error(
+            "Invalid thumbnail URL" if e.status == 400 else "Failed to fetch thumbnail",
+            e.status,
         )
     except Exception as e:
         logger.debug("Thumbnail proxy failed: %s", e)
         return _text_error("Thumbnail unavailable", 502)
+    return Response(
+        body,
+        headers={
+            "Content-Type": mime,
+            "Cache-Control": "public, max-age=86400",
+            "X-Content-Type-Options": "nosniff",
+            "Content-Security-Policy": "default-src 'none'; sandbox",
+        },
+    )
 
 
 def _get_ytdlp_pypi_version():
@@ -2273,6 +2294,16 @@ if __name__ == "__main__":
     lidarr_sync.trigger_sync()
     flask_host = os.environ.get("FLASK_HOST", "0.0.0.0")
     flask_port = int(os.environ.get("FLASK_PORT", "5000"))
+    login = auth.auth_settings()
+    if not login["enabled"] and not login["required"] and flask_host not in (
+        "127.0.0.1", "localhost", "::1",
+    ):
+        logger.warning(
+            "Login is off (AUTH_REQUIRED=false) while listening on %s: anyone"
+            " who can reach the app can change settings and download the"
+            " database",
+            flask_host,
+        )
     logutil.milestone(
         logger,
         "Ready on http://%s:%d",

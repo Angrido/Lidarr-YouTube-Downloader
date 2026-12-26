@@ -1,5 +1,174 @@
 # Changelog
 
+## 2.0.3
+
+### Security
+- **Login is now required** (GHSA-4xr7-9rvf-hcwc). Until a username and
+  password exist, every page opens a *Create your login* screen and the API
+  answers 401, so nobody on the network can read or change the settings or
+  download the database. Lidarr's Newznab / SABnzbd bridge and
+  `/api/health` keep working. Existing installs see the screen once; set
+  `AUTH_REQUIRED=false` only behind a reverse proxy that already
+  authenticates, and the app then warns at startup.
+- The session cookie no longer carries a plain hash of `AUTH_PASSWORD`
+  (it is now keyed with the session secret): everyone signs in once again.
+- The thumbnail proxy serves only raster images (no SVG), sandboxed.
+- URLs such as `https://127.0.0.1\@i.ytimg.com/` passed the YouTube and
+  thumbnail host checks while the request went to `127.0.0.1` (the URL
+  parsers disagree on `\`): every host allow-list now refuses backslashes,
+  spaces and `user@` in the address. The thumbnail proxy also stops at 8 MB,
+  and a playlist import no longer sends a request to a cover URL outside the
+  allowed image hosts (it used to probe it for the notification).
+- A wrong username no longer answers faster than a wrong password, so the
+  login does not tell whether a username exists. Responses carry
+  `X-Content-Type-Options: nosniff` and `Referrer-Policy: same-origin`.
+- Lidarr deleting a download-client job with *delete files* can no longer
+  remove the whole download folder when the job pointed at it.
+- **A damaged `config.json` no longer opens the app**: when the file could
+  not be read the login fell back to "not set up yet", so whoever reached
+  the page first could create the account. The app now stays closed and says
+  which file to fix; the file is left untouched.
+- A playlist cover is fetched with the same checks as the thumbnail proxy
+  (allowed hosts on every redirect, image types only, 8 MB).
+- The sign-in rate limit is safe under parallel requests, and its memory no
+  longer grows with every new address.
+- Lidarr can no longer grab an album marked *Never download* through the
+  download client.
+- **Changing the login asks for the current password**: a browser left
+  signed in, or whoever holds the API key, can no longer replace the
+  username or password or turn the login off. Wrong attempts count toward
+  the sign-in limit.
+- An album or artist name containing `$NAME` or `%(field)s` was expanded by
+  yt-dlp when the file was written, which could put the value of an
+  environment variable in a folder name. Names are now used as they are.
+- A plain Discord message can no longer ping `@everyone` through a name
+  taken from YouTube, and is shortened to Discord's 2000 characters
+  instead of being refused.
+
+### Added
+- **Account menu**: once signed in, the sidebar (and the avatar in the phone
+  top bar) shows who is signed in, with *Sign out* and a shortcut to
+  Settings › Security, so logging out no longer means digging through
+  Settings.
+- **Choose where manual downloads go**: Settings › Library & metadata ›
+  *Save manual downloads to library* (on by default, or
+  `MANUAL_TO_LIBRARY=false`). Off keeps a track fetched by hand in the
+  download folder.
+- **Errors say what happened and what to do**: a failed download now shows a
+  plain title (*YouTube is blocking this server*, *The download disk is
+  full*, *Not found on YouTube*...), the way out and, when there is one,
+  a link to the right setting. The original message is under *Technical
+  details*. Used in Logs, Downloads and the failed-tracks dialog.
+- **Logs › Problems**: every failure in one list. A failed track has a
+  *Choose video* link that opens the picker for its album.
+- **Library warnings**: when Lidarr does not answer or ffmpeg does not work,
+  a banner at the top says why and offers the next step, instead of
+  downloads failing one by one.
+- A banner on every page when the app itself stops answering; it goes away
+  when the app is back.
+
+### Changed
+- **Settings show one section at a time**, with the less common options
+  behind *Show advanced settings*. An advanced option you changed stays
+  visible, and search still finds all of them. Descriptions are shorter,
+  and each notification channel is folded with an On / Off badge.
+- **Simpler Library header**: *Sync* and *Download all*. *Explore* is in the
+  navigation, and the connection test is now the Lidarr tile, which also
+  runs by itself when the page opens.
+- Clearer names in Logs (*Album failed*, *Album incomplete*, *Failed
+  tracks*) and Settings (*Check automatically*, *Download what is found*).
+
+### Fixed
+- **Manual downloads reach the library**: a track fetched by hand stayed in
+  the download folder when a library folder is set; it is now moved there
+  like an album run does, unless the new setting is off.
+- **An interrupted copy to the library is picked up again**: albums left in
+  the download folder by a full or unreachable library were never copied.
+  The next run copies them without downloading again, a file is never left
+  half written, and the failure shows in Logs as *Import failed*.
+- **Full disk**: with `/config` on the full disk a failed track was not
+  recorded and the queue did not pause.
+- An album whose tracks were all skipped no longer counts as downloaded.
+- Telegram sends the text when it refuses the cover (the notification used
+  to be lost); Discord shows the cover of playlist imports again.
+- Lidarr's search through the bridge matches accented and non-Latin names
+  exactly (an artist in another script used to match any search).
+- Explore's artist chart shows the right rank when an entry is unusable.
+- Covers are found for names with quotes, and PNG covers are tagged as PNG.
+- An invalid AcoustID key is reported as such instead of "no match".
+- The queue no longer jumps back to the old order for a few seconds after a
+  drag.
+- Malformed requests (out-of-range numbers, broken Unicode, a list where
+  text belongs) answer 400 instead of 500.
+- A playlist import without an album title keeps the playlist's name in the
+  history, a stopped import no longer sends a *Failed* alert, and the
+  summary no longer counts failed tracks as saved.
+- **Phone in landscape and short windows**: Settings, the account menu and
+  the theme toggle were outside the window with no way to scroll to them.
+- A dialog reopened right after closing it vanished and left the page
+  unscrollable.
+- *Now downloading* stayed on the last album while the queue was paused or
+  outside its hours; the pause button now follows a pause made on another
+  device.
+- Two tracks with the same title on one album were shown as one row in the
+  Downloads history.
+- Screen readers and voice control read the brand, account and play buttons
+  with the text on screen; the login error points at the field to fix.
+- A queue moving only a few tracks a day showed "0.0 tracks/min" beside a
+  days-long estimate; the pace now reads in tracks/h or tracks/day.
+- The Library card showed yt-dlp's raw speed ("3.18MiB/s", or "N/A"); it
+  now matches the Downloads page.
+- On touch screens the settings search and section pills, accent swatches,
+  queue move buttons, checkboxes, switches, the filter chips on Library,
+  Downloads and Logs, the word and event chips in Settings and Explore's numbered play
+  buttons reach the 44 px touch target.
+- Reordering the queue with a malformed body answered HTTP 500; renaming
+  the login without a new password skipped the username length limit.
+- **Never download really means never**: excluding an album now also drops
+  its waiting Lidarr grab (it used to stay *Queued* and come back after a
+  restart), is refused while the album runs as a Lidarr grab, and the
+  download buttons and `POST /api/download/…` refuse an excluded album
+  (409). The sync status count leaves excluded albums out.
+- **Stop keeps Lidarr's grabs running**: the Stop button stopped every
+  Lidarr grab downloading in parallel too, and each one vanished from
+  Lidarr's queue. It now stops only the album shown.
+- **Stuck-album watchdog**: copying a finished album to a slow library
+  share no longer counts as "no progress" (it restarted the app in the
+  middle of the copy), and a Lidarr grab the watchdog stops is reported to
+  Lidarr as failed, so Lidarr searches again, instead of disappearing.
+- **Daily backup on a full disk**: a failed backup retried every 10
+  seconds and left a partial copy each time; it now cleans up and waits an
+  hour. An invalid `auto_backup_keep`, `daily_summary_hour` or
+  `stall_timeout_minutes` in config.json falls back to the default.
+- **Stop and Skip work on manual downloads and playlist imports**: a manual
+  download ignored them, and an import went on to the end of the running
+  video. A manual download that waited more than 5 minutes for its turn was
+  dropped without a word; it now shows in Logs.
+- **Playlist imports**: a video without a title stopped the whole import;
+  *[Private video]* and *[Deleted video]* entries are left out, also by the
+  watched playlists, which no longer download again a video already
+  imported from a YouTube Music link.
+- `POST /api/download/stop` clears the queue without leaving the waiting
+  Lidarr grabs *Queued* in Lidarr.
+- A track downloaded again by hand got the number and tags of the first
+  track with the same title on the album (two *Interlude*s, for example).
+- The preview player kept retrying a refused YouTube address for 5 minutes,
+  for example after the VPN changed its IP.
+- An out-of-range `DAILY_SUMMARY_HOUR`, `AUTO_BACKUP_KEEP` or
+  `STALL_TIMEOUT_MINUTES` environment variable falls back to the default
+  also before the first save in Settings.
+- Saving the login in Settings showed *Could not read the login status*
+  although it had worked.
+- **Login**: a username or API key with accented letters (e.g. `lucà`)
+  gave an error 500 and the account could never sign in; a `next=/\host`
+  link after login could send the browser to another site.
+- The Library said *Your library is complete* before the first sync, and
+  *Synced* also when the sync had failed.
+- Lidarr connection errors showed Python exception text; they now say
+  whether the address, the port or the API key is wrong, and never show a
+  user name or password contained in the address.
+- The setup page scrolled sideways on phones.
+
 ## 2.0.2
 
 ### Added

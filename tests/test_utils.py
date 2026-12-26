@@ -114,6 +114,28 @@ class TestCheckRateLimit:
         store = {"k": [time.time() - 10]}
         assert utils.check_rate_limit("k", store, window=2, max_requests=1)
 
+    def test_expired_clients_are_forgotten(self):
+        store = {f"old{i}": [time.time() - 120] for i in range(600)}
+        store["fresh"] = [time.time()]
+        assert utils.check_rate_limit("k", store, window=60, max_requests=3)
+        assert set(store) == {"fresh", "k"}
+
+    def test_parallel_requests_cannot_pass_the_limit(self, monkeypatch):
+        from concurrent.futures import ThreadPoolExecutor
+
+        class SlowStore(dict):
+            def get(self, *a):
+                found = list(super().get(*a))
+                time.sleep(0.01)
+                return found
+
+        store = SlowStore(k=[])
+        with ThreadPoolExecutor(8) as pool:
+            allowed = list(pool.map(
+                lambda _: utils.check_rate_limit("k", store, window=60, max_requests=2), range(8),
+            ))
+        assert sum(allowed) == 2
+
 
 class TestGetUmask:
     def test_default(self, monkeypatch):

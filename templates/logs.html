@@ -287,7 +287,7 @@
                 flex-wrap: nowrap;
                 overflow-x: auto;
                 margin: 0 calc(var(--sp-4) * -1);
-                padding: 2px var(--sp-4);
+                padding: 5px var(--sp-4);
                 scrollbar-width: none;
                 -webkit-overflow-scrolling: touch;
             }
@@ -337,7 +337,7 @@
                 <div class="page-header-text">
                     <p class="t-eyebrow">Activity</p>
                     <h1 class="page-title">Logs</h1>
-                    <p class="page-subtitle">Every download event: album runs, per-track results, imports and banned URLs</p>
+                    <p class="page-subtitle">What was downloaded, what failed and what to do about it.</p>
                 </div>
                 <div class="page-actions">
                     <button type="button" class="ui-btn ui-btn-danger" id="unbanAllBtn" hidden>
@@ -346,24 +346,25 @@
                     </button>
                     <button type="button" class="ui-btn ui-btn-danger" id="clearLogsBtn" title="Clear log entries (banned URLs are kept)">
                         <svg class="ico" aria-hidden="true"><use href="/static/icons.svg#i-trash"></use></svg>
-                        <span>Clear log entries</span>
+                        <span>Clear log</span>
                     </button>
                 </div>
             </header>
 
             {% set log_filters = [
                 ('all', 'All'),
-                ('album_error', 'Album errors'),
-                ('track_failure', 'Track failures'),
-                ('partial_success', 'Partial'),
-                ('download_success', 'Success'),
-                ('track_download', 'Track downloads'),
+                ('problems', 'Problems'),
+                ('album_error', 'Failed albums'),
+                ('track_failure', 'Failed tracks'),
+                ('partial_success', 'Incomplete albums'),
+                ('download_success', 'Downloaded albums'),
+                ('track_download', 'Downloaded tracks'),
                 ('download_started', 'Started'),
                 ('download_skipped', 'Skipped'),
-                ('manual_download', 'Manual'),
-                ('import_success', 'Import success'),
-                ('import_partial', 'Import partial'),
-                ('import_failed', 'Import failed'),
+                ('manual_download', 'Manual downloads'),
+                ('import_success', 'Imported'),
+                ('import_partial', 'Imported in part'),
+                ('import_failed', 'Failed imports'),
                 ('url_banned', 'Banned URLs'),
             ] %}
             <div class="logs-toolbar">
@@ -389,6 +390,7 @@
         </div>
     </main>
 
+    <script src="/static/explain-error.js?v={{ APP_VERSION }}" defer></script>
     <script>
         const LOGS_PER_PAGE = 50;
         const FILTER_LABELS = {};
@@ -405,20 +407,20 @@
 
         const TYPE_INFO = {
             download_started: { name: 'Download started', icon: 'play-circle', status: 'info', tile: 'info' },
-            download_success: { name: 'Download success', icon: 'check-circle', status: 'success', tile: 'success' },
-            partial_success: { name: 'Partial success', icon: 'alert', status: 'warning', tile: 'warning' },
-            import_success: { name: 'Import success', icon: 'check-double', status: 'success', tile: 'success' },
-            import_partial: { name: 'Import partial', icon: 'alert', status: 'warning', tile: 'warning' },
+            download_success: { name: 'Album downloaded', icon: 'check-circle', status: 'success', tile: 'success' },
+            partial_success: { name: 'Album incomplete', icon: 'alert', status: 'warning', tile: 'warning' },
+            import_success: { name: 'Imported', icon: 'check-double', status: 'success', tile: 'success' },
+            import_partial: { name: 'Imported in part', icon: 'alert', status: 'warning', tile: 'warning' },
             import_failed: { name: 'Import failed', icon: 'x-circle', status: 'danger', tile: 'danger' },
-            album_error: { name: 'Album error', icon: 'alert-circle', status: 'danger', tile: 'danger' },
+            album_error: { name: 'Album failed', icon: 'alert-circle', status: 'danger', tile: 'danger' },
             manual_download: { name: 'Manual download', icon: 'pointer', status: 'accent', tile: '' },
             url_banned: { name: 'URL banned', icon: 'ban', status: '', tile: 'gray' },
             download_skipped: { name: 'Skipped', icon: 'forward', status: '', tile: 'gray' },
-            track_failure: { name: 'Track failure', icon: 'x', status: 'danger', tile: 'danger' },
-            track_download: { name: 'Track download', icon: 'check', status: 'success', tile: 'success' },
+            track_failure: { name: 'Track failed', icon: 'x', status: 'danger', tile: 'danger' },
+            track_download: { name: 'Track downloaded', icon: 'check', status: 'success', tile: 'success' },
         };
 
-        const RETRY_TYPES = new Set(['album_error', 'partial_success', 'import_failed', 'import_partial', 'track_failure']);
+        const PROBLEM_TYPES = new Set(['album_error', 'partial_success', 'import_failed', 'import_partial', 'track_failure']);
 
         const CANDIDATE_OUTCOMES = {
             mismatch: { label: 'Mismatch', tone: 'danger' },
@@ -515,12 +517,15 @@
             }
 
             let details = '';
+            let why = '';
             if (isBan) {
                 const safeUrl = sanitizeUrl(log.youtube_url);
                 const label = esc(log.youtube_title || log.youtube_url || '');
                 details = safeUrl
                     ? '<a class="log-url" href="' + esc(safeUrl) + '" target="_blank" rel="noopener noreferrer">' + label + '</a>'
                     : label;
+            } else if (PROBLEM_TYPES.has(log.type) && ErrorHelp.describe(log.details)) {
+                why = ErrorHelp.html(log.details);
             } else if (log.details) {
                 details = '<bdi dir="auto">' + esc(log.details) + '</bdi>';
             }
@@ -544,10 +549,15 @@
 
             const nameForLabel = log.track_title || log.album_title || info.name;
             const actions = [];
-            if (RETRY_TYPES.has(log.type) && Number(log.album_id) > 0) {
+            if (PROBLEM_TYPES.has(log.type) && Number(log.album_id) > 0) {
                 actions.push('<button type="button" class="ui-btn ui-btn-tinted ui-btn-sm" data-action="retry" data-id="' + safeId + '"'
                     + ' aria-label="Retry album ' + esc(log.album_title || '') + ' (add it to the download queue)" title="Add this album to the download queue again">'
                     + UI.icon('refresh') + '<span>Retry</span></button>');
+            }
+            if (log.type === 'track_failure' && Number(log.album_id) > 0) {
+                actions.push('<a class="ui-btn ui-btn-secondary ui-btn-sm" href="/?retry=' + Number(log.album_id) + '"'
+                    + ' aria-label="Choose a video for ' + esc(log.track_title || 'this track') + '">'
+                    + UI.icon('search') + '<span>Choose video</span></a>');
             }
             if (isBan) {
                 actions.push('<button type="button" class="ui-btn ui-btn-secondary ui-btn-sm" data-action="unban" data-id="' + safeId + '"'
@@ -568,6 +578,7 @@
                 + '<div class="ui-list-main">'
                 + '<div class="log-head">' + title + '</div>'
                 + (sub ? '<div class="ui-list-sub">' + sub + '</div>' : '')
+                + why
                 + detailsHtml
                 + '<div class="log-meta">' + meta.join('') + '</div>'
                 + '</div>'
@@ -654,6 +665,8 @@
                 st = { art: 'error', title: 'Could not load log entries', text: 'The server did not respond. Check that the app is running, then retry.' };
             } else if (currentFilter === 'all') {
                 st = { art: 'list', title: 'No log entries yet', text: 'Download events will appear here as albums are processed.' };
+            } else if (currentFilter === 'problems') {
+                st = { art: 'list', title: 'No problems', text: 'Nothing in the log needs your attention.' };
             } else if (currentFilter === 'url_banned') {
                 st = { art: 'ban', title: 'No banned URLs', text: 'URLs you ban from a download will be listed here.' };
             } else {
@@ -744,7 +757,7 @@
             }
             try {
                 const response = await fetch(logsUrl(currentFilter, logsCurrentPage, LOGS_PER_PAGE));
-                if (!response.ok) throw new Error('HTTP ' + response.status);
+                if (!response.ok) throw new Error('The app answered with error ' + response.status);
                 const data = await response.json();
                 if (seq !== logsFetchSeq) return;
                 const items = currentFilter === 'url_banned'
@@ -898,13 +911,13 @@
             await UI.guard(btn, async () => {
                 try {
                     const response = await fetch('/api/logs/' + encodeURIComponent(id) + '/dismiss', { method: 'DELETE' });
-                    if (!response.ok) throw new Error('HTTP ' + response.status);
+                    if (!response.ok) throw new Error('The app answered with error ' + response.status);
                     await removeRow(id);
                     await fetchLogs();
                     fetchCounts();
                 } catch (error) {
                     console.error('Error dismissing log:', error);
-                    UI.toast('Failed to dismiss log entry', { type: 'error' });
+                    UI.toast('Could not remove the log entry. ' + error.message, { type: 'error' });
                 }
             });
         }
@@ -913,14 +926,14 @@
             await UI.guard(btn, async () => {
                 try {
                     const resp = await fetch('/api/banned-urls/' + encodeURIComponent(banId), { method: 'DELETE' });
-                    if (!resp.ok) throw new Error('HTTP ' + resp.status);
+                    if (!resp.ok) throw new Error('The app answered with error ' + resp.status);
                     if (rowId) await removeRow(rowId);
                     UI.toast('URL unbanned', { type: 'success' });
                     await fetchLogs();
                     fetchCounts();
                 } catch (e) {
                     console.error('Unban error:', e);
-                    UI.toast('Failed to unban URL', { type: 'error' });
+                    UI.toast('Could not unban the URL. ' + e.message, { type: 'error' });
                 }
             }, 'Unbanning…');
         }
@@ -936,12 +949,12 @@
                         body: JSON.stringify({ album_id: Number(log.album_id) }),
                     });
                     const data = await res.json().catch(() => null);
-                    if (!res.ok || !data || data.success === false) throw new Error((data && data.message) || ('HTTP ' + res.status));
+                    if (!res.ok || !data || data.success === false) throw new Error((data && data.message) || ('The app answered with error ' + res.status));
                     UI.toast('“' + (log.album_title || 'Album') + '” added to the download queue', { type: 'success' });
                     UI.refreshNav();
                 } catch (e) {
                     console.error('Retry error:', e);
-                    UI.toast('Could not add the album to the queue', { type: 'error' });
+                    UI.toast('Could not add the album to the queue. ' + e.message, { type: 'error' });
                 }
             }, 'Queuing…');
         }
@@ -957,14 +970,14 @@
             await UI.guard(btn, async () => {
                 try {
                     const res = await fetch('/api/banned-urls/clear', { method: 'POST' });
-                    if (!res.ok) throw new Error('HTTP ' + res.status);
+                    if (!res.ok) throw new Error('The app answered with error ' + res.status);
                     logsCurrentPage = 1;
                     UI.toast('All URLs unbanned', { type: 'success' });
                     await fetchLogs();
                     fetchCounts();
                 } catch (e) {
                     console.error('Unban all error:', e);
-                    UI.toast('Failed to unban URLs', { type: 'error' });
+                    UI.toast('Could not unban the URLs. ' + e.message, { type: 'error' });
                 }
             }, 'Unbanning…');
         }
@@ -980,14 +993,14 @@
             await UI.guard(btn, async () => {
                 try {
                     const response = await fetch('/api/logs/clear', { method: 'POST' });
-                    if (!response.ok) throw new Error('HTTP ' + response.status);
+                    if (!response.ok) throw new Error('The app answered with error ' + response.status);
                     logsCurrentPage = 1;
                     UI.toast('Log entries cleared', { type: 'success' });
                     await fetchLogs();
                     fetchCounts();
                 } catch (error) {
                     console.error('Error clearing logs:', error);
-                    UI.toast('Failed to clear log entries', { type: 'error' });
+                    UI.toast('Could not clear the log. ' + error.message, { type: 'error' });
                 }
             }, 'Clearing…');
         }

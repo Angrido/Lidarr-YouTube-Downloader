@@ -10,7 +10,6 @@ import re
 import shutil
 import threading
 import time
-import urllib.parse
 import uuid
 
 from flask import Blueprint, jsonify, redirect, render_template, request
@@ -22,6 +21,7 @@ import vpn
 import models
 from config import load_config
 from downloader import (
+    _extract_video_id,
     cookiefile_for_ytdlp,
     download_track_youtube,
     download_youtube_candidate,
@@ -30,6 +30,7 @@ from lidarr import lidarr_request
 from metadata import apply_file_extras, ensure_artist_image, tag_audio_file
 from notifications import send_notifications
 from processing import (
+    TrackSkippedException,
     _dir_has_audio,
     automatic_downloads_held,
     download_process,
@@ -48,15 +49,19 @@ from utils import (
     _validate_youtube_url,
     _YtdlpSilentLogger,
     check_rate_limit,
+    fetch_image,
     makedirs_safe,
     rate_limit_store,
     sanitize_filename,
     set_permissions,
+    url_hostname,
 )
 
 logger = logging.getLogger(__name__)
 
 bp = Blueprint("youtube_import", __name__)
+
+_DEAD_VIDEO_TITLES = ("[Private video]", "[Deleted video]")
 
 
 @bp.route("/import")
@@ -138,14 +143,14 @@ def api_youtube_playlist_info():
         entries = []
         if "entries" in info:
             for i, entry in enumerate((info.get("entries") or [])):
-                if not entry:
+                if not entry or entry.get("title") in _DEAD_VIDEO_TITLES:
                     continue
                 vid_url = entry.get("webpage_url") or entry.get("url", "")
                 if not vid_url and entry.get("id"):
                     vid_url = f"https://www.youtube.com/watch?v={entry['id']}"
                 entries.append({
                     "index": i,
-                    "title": entry.get("title", f"Track {i + 1}"),
+                    "title": entry.get("title") or f"Track {i + 1}",
                     "url": vid_url,
                     "duration": entry.get("duration", 0),
                     "thumbnail": _thumb_from_entry(entry),
@@ -376,7 +381,6 @@ def _validate_youtube_url_for_playlist(url):
         if re.match(r"^PL[a-zA-Z0-9_-]+$", url):
             return True
         return False
-    parsed = urllib.parse.urlparse(url)
     allowed_hosts = {
         "youtube.com",
         "www.youtube.com",
@@ -385,7 +389,7 @@ def _validate_youtube_url_for_playlist(url):
         "www.youtu.be",
         "music.youtube.com",
     }
-    return parsed.hostname in allowed_hosts
+    return url_hostname(url) in allowed_hosts
 
 
 @bp.route("/api/youtube/playlist/download", methods=["POST"])
@@ -521,7 +525,10 @@ def _watch_playlists_once(config):
     urls = config.get("yt_watch_playlists") or []
     if not urls:
         return
-    seen = models.get_track_download_youtube_urls()
+    seen = {
+        _extract_video_id(url)
+        for url in models.get_track_download_youtube_urls()
+    }
     base = _playlist_write_base(config)
     if not base:
         logger.warning("Playlist watch: no download path configured")
@@ -534,10 +541,13 @@ def _watch_playlists_once(config):
             continue
         for entry in info.get("entries") or []:
             video_id = (entry or {}).get("id") or ""
-            if not re.match(r"^[\w-]{11}$", video_id):
+            if (
+                not re.match(r"^[\w-]{11}$", video_id)
+                or entry.get("title") in _DEAD_VIDEO_TITLES
+            ):
                 continue
             video_url = f"https://www.youtube.com/watch?v={video_id}"
-            if video_url in seen:
+            if video_id in seen:
                 continue
             artist, album, year = explore.album_from_video_title(
                 entry.get("title") or "",
@@ -554,7 +564,7 @@ def _watch_playlists_once(config):
             # the target folder still says this video was imported.
             if _dir_has_audio(target):
                 logger.debug("Playlist watch: %s already on disk", target)
-                seen.add(video_url)
+                seen.add(video_id)
                 continue
             logger.info("Playlist watch: new upload %s — %s", artist, album)
             # Wait quietly for the download slot (the Lidarr queue can keep it
@@ -566,7 +576,7 @@ def _watch_playlists_once(config):
                 if held or download_process.get("active"):
                     if held and not logged:
                         logger.info(
-                            "Playlist watch: queue paused, restart pending or VPN changing its IP, "
+                            "Playlist watch: queue paused, outside the download hours, restart pending or VPN changing its IP, "
                             "waiting to import %s — %s", artist, album,
                         )
                         logged = True
@@ -578,7 +588,7 @@ def _watch_playlists_once(config):
                     playlist_url, year,
                 ) is not False:
                     break
-            seen.add(video_url)
+            seen.add(video_id)
 
 
 def _playlist_watch_loop():
@@ -666,6 +676,12 @@ def _maybe_scan_playlist_into_library(config, target_path, success_count):
         )
 
 
+def _is_cover_source(url):
+    return bool(url) and (
+        _is_safe_stream_url(url) or external_playlists.is_cover_url(url)
+    )
+
+
 def _execute_playlist_download(
     artist_name, album_title, entries, target_path, config, thumbnail_url="",
     source_url="", release_year="",
@@ -705,7 +721,7 @@ def _execute_playlist_download(
         download_process["current_track_index"] = 0
         download_process["tracks"] = [
             {
-                "track_title": entry.get("title", f"Track {i + 1}"),
+                "track_title": entry.get("title") or f"Track {i + 1}",
                 "track_number": i + 1,
                 "status": "pending",
                 "youtube_url": entry.get("url", ""),
@@ -740,42 +756,14 @@ def _execute_playlist_download(
                 ts["error_message"] = str(exc)
             return
 
-        if thumbnail_url and (
-            _is_safe_stream_url(thumbnail_url)
-            or external_playlists.is_cover_url(thumbnail_url)
-        ):
+        if _is_cover_source(thumbnail_url):
             try:
-                import requests as req_lib
-                resp = req_lib.get(
-                    thumbnail_url,
-                    timeout=15,
-                    stream=True,
-                    headers={
-                        "User-Agent": (
-                            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-                            "AppleWebKit/537.36 (KHTML, like Gecko) "
-                            "Chrome/120.0.0.0 Safari/537.36"
-                        ),
-                        "Referer": "https://music.youtube.com/",
-                    },
-                )
-                if resp.status_code == 200:
-                    cover_path = os.path.join(target_path, "cover.jpg")
-                    with open(cover_path, "wb") as cf:
-                        for chunk in resp.iter_content(8192):
-                            cf.write(chunk)
-                    set_permissions(cover_path)
-                    logger.info("Cover art saved: %s", cover_path)
-                    try:
-                        with open(cover_path, "rb") as cf:
-                            cover_bytes = cf.read() or None
-                    except OSError:
-                        cover_bytes = None
-                else:
-                    logger.warning(
-                        "Cover art fetch returned HTTP %d for %s",
-                        resp.status_code, thumbnail_url[:120],
-                    )
+                cover_bytes, _ = fetch_image(thumbnail_url, _is_cover_source, timeout=15)
+                cover_path = os.path.join(target_path, "cover.jpg")
+                with open(cover_path, "wb") as cf:
+                    cf.write(cover_bytes)
+                set_permissions(cover_path)
+                logger.info("Cover art saved: %s", cover_path)
             except Exception as cover_err:
                 logger.warning("Failed to download cover art: %s", cover_err)
         elif thumbnail_url:
@@ -801,7 +789,7 @@ def _execute_playlist_download(
                 continue
 
             download_process["current_track_index"] = i
-            track_title = entry.get("title", f"Track {i + 1}")
+            track_title = entry.get("title") or f"Track {i + 1}"
             track_num = i + 1
             youtube_url = entry.get("url", "")
 
@@ -816,6 +804,8 @@ def _execute_playlist_download(
                     state["status"] = "downloading"
                     state["progress_percent"] = d.get("_percent_str", "0%").strip()
                     state["progress_speed"] = d.get("_speed_str", "N/A").strip()
+                    if state.get("skip") or download_process.get("stop"):
+                        raise TrackSkippedException()
 
             temp_file = os.path.join(
                 target_path, f"temp_playlist_{uuid.uuid4().hex[:8]}"
@@ -893,7 +883,7 @@ def _execute_playlist_download(
                     youtube_url=youtube_url, youtube_title=youtube_title,
                     target_path=target_path, track_artist=track_artist, success=False,
                     error_message="Download failed — file not created", file_size=0,
-                    cover_url=thumbnail_url,
+                    cover_url=thumbnail_url, source_url=source_url,
                 )
                 continue
 
@@ -967,7 +957,7 @@ def _execute_playlist_download(
 
             _record_playlist_track(
                 album_id=playlist_album_id,
-                album_title=album_title, artist_name=artist_name,
+                album_title=display_album, artist_name=display_artist,
                 track_title=track_title, track_num=track_num,
                 youtube_url=youtube_url, youtube_title=youtube_title,
                 target_path=target_path, track_artist=track_artist, success=True,
@@ -1011,6 +1001,10 @@ def _execute_playlist_download(
                 notif_log_type = "download_success"
                 notif_title = "YouTube Import Complete"
                 notif_color = 0x10B981
+            elif download_process.get("stop"):
+                notif_log_type = "partial_success"
+                notif_title = "YouTube Import Stopped"
+                notif_color = 0x95A5A6
             elif success_count > 0:
                 notif_log_type = "partial_success"
                 notif_title = "YouTube Import Partial"
@@ -1032,23 +1026,7 @@ def _execute_playlist_download(
                 f"*Artist:* {_md2e(display_artist)}\n"
                 f"Downloaded: {success_count}/{len(entries)} tracks"
             )
-            verified_thumb = ""
-            if thumbnail_url:
-                try:
-                    import requests as req_check
-                    head = req_check.head(
-                        thumbnail_url, timeout=5, allow_redirects=True,
-                        headers={"Referer": "https://music.youtube.com/"},
-                    )
-                    if head.status_code == 200:
-                        verified_thumb = thumbnail_url
-                    else:
-                        logger.info(
-                            "Skipping notification thumbnail (HTTP %d): %s",
-                            head.status_code, thumbnail_url[:120],
-                        )
-                except Exception as head_err:
-                    logger.debug("Thumbnail HEAD check failed: %s", head_err)
+            verified_thumb = thumbnail_url if cover_bytes else ""
             embed = {
                 "title": notif_title,
                 "color": notif_color,
@@ -1064,7 +1042,7 @@ def _execute_playlist_download(
                 ],
             }
             if verified_thumb:
-                embed["thumbnail"] = {"url": verified_thumb}
+                embed["thumbnail"] = verified_thumb
             send_notifications(
                 plain,
                 log_type=notif_log_type,

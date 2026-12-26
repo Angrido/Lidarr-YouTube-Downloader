@@ -10,7 +10,7 @@
 <sub>Matched, verified, tagged and imported — from one self-hosted web app that takes its colours from your music.</sub></p>
 
 <p>
-<a href="CHANGELOG.md"><img src="https://img.shields.io/badge/version-2.0.2-4f46e5?style=for-the-badge&labelColor=1d1d1f" alt="Version 2.0.2"></a>
+<a href="CHANGELOG.md"><img src="https://img.shields.io/badge/version-2.0.3-4f46e5?style=for-the-badge&labelColor=1d1d1f" alt="Version 2.0.3"></a>
 <a href="#-quick-start"><img src="https://img.shields.io/badge/docker-ready-0b63c7?style=for-the-badge&logo=docker&logoColor=white&labelColor=1d1d1f" alt="Docker ready"></a>
 <a href="requirements.txt"><img src="https://img.shields.io/badge/python-3-3776ab?style=for-the-badge&logo=python&logoColor=white&labelColor=1d1d1f" alt="Python 3"></a>
 <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-1a7f37?style=for-the-badge&labelColor=1d1d1f" alt="MIT license"></a>
@@ -239,9 +239,12 @@ docker compose up -d
 | `LIDARR_PATH` | `/music` | Your music library, as mounted in the container |
 | `PUID` / `PGID` / `UMASK` | `1000` / `1000` / `002` | File ownership, matching Lidarr |
 | `ALLOWED_HOSTS` | `192.168.1.10,music.example.com` | Optional. When set, requests whose `Host` header is not listed get a 400, which blocks DNS-rebinding attacks. List every address you (or Lidarr's download-client bridge) use to reach the app; `localhost` is always allowed and `*.example.com` matches sub-domains. Empty (default) accepts any host. |
-| `AUTH_USERNAME` / `AUTH_PASSWORD` | `admin` / `…` | Optional: require this login (otherwise turn it on in Settings › Security) |
+| `AUTH_USERNAME` / `AUTH_PASSWORD` | `admin` / `…` | Optional: use this login instead of the one created in the web UI |
+| `AUTH_REQUIRED` | `false` | Login is required: on first visit the app asks you to create a username and password. Set `false` only when a reverse proxy in front already authenticates every request. |
 
-Audio format and quality, parallel tracks, match threshold, forbidden words, scheduler, notifications (Telegram, Discord, ntfy, Apprise), the Lidarr tag for downloaded artists, the optional login, AcoustID and yt-dlp tuning are all set in **Settings**. Explore's default region and language come from `EXPLORE_COUNTRY` (default `IT`) and `EXPLORE_LANGUAGE` (default `en`); the chart country can also be switched right on the Explore page.
+Changing the login in Settings › Security asks for the current password. If you forgot it, set `AUTH_USERNAME` and `AUTH_PASSWORD`, or remove the `auth_password_hash` entry from `config.json`: the app then asks you to create a new login.
+
+Audio format and quality, parallel tracks, match threshold, forbidden words, scheduler, notifications (Telegram, Discord, ntfy, Apprise), the Lidarr tag for downloaded artists, the login, AcoustID and yt-dlp tuning are all set in **Settings**. Explore's default region and language come from `EXPLORE_COUNTRY` (default `IT`) and `EXPLORE_LANGUAGE` (default `en`); the chart country can also be switched right on the Explore page.
 
 <details>
 <summary><b>YouTube cookies</b> — when YouTube asks you to sign in</summary>
@@ -277,7 +280,7 @@ When YouTube starts answering *"Sign in to confirm you're not a bot"* or *"Too m
    docker compose -f docker-compose.yml -f docker-compose.gluetun.yml up -d --build
    ```
 
-2. The compose file sets `VPN_PROXY_URL`, `GLUETUN_CONTROL_URL` and `GLUETUN_API_KEY` for the app. They can also be filled in under **Settings → YouTube access → VPN (gluetun)**, where **Test** checks both and **Change IP now** restarts the VPN.
+2. The compose file sets `VPN_PROXY_URL`, `GLUETUN_CONTROL_URL` and `GLUETUN_API_KEY` for the app. They can also be filled in under **Settings → YouTube access → VPN (gluetun)** (press **Show advanced settings** there), where **Test** checks both and **Change IP now** restarts the VPN.
 
 | Variable | Example | Description |
 |---|---|---|

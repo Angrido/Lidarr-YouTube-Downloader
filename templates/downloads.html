@@ -63,6 +63,9 @@
             color: inherit;
             text-align: left;
         }
+        @media (max-width: 720px), (pointer: coarse) {
+            .row-toggle { min-height: 44px; }
+        }
         .row-toggle .ui-list-title,
         .row-toggle .ui-list-sub { display: block; }
         .row-chevron { flex: none; color: var(--text-3); transition: transform var(--dur) var(--ease); }
@@ -70,7 +73,7 @@
         .q-move { display: inline-flex; gap: 2px; padding: 2px; border-radius: var(--r-sm); background: var(--fill-1); }
         .q-move .ui-btn { min-height: 28px; width: 28px; min-width: 28px; }
         @media (max-width: 720px), (pointer: coarse) {
-            .q-move .ui-btn { min-height: 36px; width: 36px; min-width: 36px; }
+            .q-move .ui-btn { min-height: 44px; width: 44px; min-width: 44px; }
         }
         .t-mnum { display: none; }
         .q-actions { gap: 2px; }
@@ -97,12 +100,14 @@
         .h-detail-note { padding: var(--sp-4); text-align: center; color: var(--text-3); font-size: var(--text-subhead); }
         .h-detail-note.is-error { color: var(--danger); }
         .yt-link { display: inline-block; max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
-        .t-reason { color: var(--danger); overflow-wrap: anywhere; }
         .t-name { overflow-wrap: anywhere; }
         .h-detail .cell-nowrap { white-space: nowrap; }
         @media (min-width: 721px) {
             .h-detail .ui-td-primary { min-width: 220px; }
             .h-detail .cell-reason { min-width: 180px; }
+        }
+        @media (max-width: 720px) {
+            .h-detail .cell-reason { flex-direction: column; align-items: flex-start; text-align: start; }
         }
         .t-attempts { color: var(--text-3); font-size: var(--text-footnote); font-weight: 500; margin-left: var(--sp-1); }
         tr.is-deleted .t-name { text-decoration: line-through; color: var(--text-3); }
@@ -125,7 +130,6 @@
         .retry-item { display: flex; flex-direction: column; gap: var(--sp-2); padding: var(--sp-3) var(--sp-4); border-radius: var(--r-md); background: var(--bg-elevated-2); box-shadow: var(--hairline); }
         .retry-item.is-done { opacity: 0.6; }
         .retry-head { font-weight: 600; font-size: var(--text-callout); }
-        .retry-reason { color: var(--danger); font-size: var(--text-footnote); }
         .retry-item .ui-input-row { flex-wrap: nowrap; align-items: center; }
         .retry-item .ui-input-row > .ui-input { flex: 1 1 0; min-width: 0; }
         .retry-item .ui-input-row > .ui-btn { flex: none; }
@@ -334,6 +338,7 @@
     </div>
 
     <script src="/static/queue-eta.js?v={{ APP_VERSION }}" defer></script>
+    <script src="/static/explain-error.js?v={{ APP_VERSION }}" defer></script>
     <script>
         let eventSource = null;
         let currentQueue = [];
@@ -452,6 +457,7 @@
         }
 
         function formatClock(seconds) {
+            seconds = Math.round(seconds);
             return Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
         }
 
@@ -477,7 +483,7 @@
             UI.openModal('retryFailedModal');
             try {
                 const res = await fetch('/api/download/failed?album_id=' + encodeURIComponent(albumId));
-                if (!res.ok) throw new Error('Server returned ' + res.status);
+                if (!res.ok) throw new Error('The app answered with error ' + res.status);
                 const data = await res.json();
                 if (retryFailedAlbumId !== albumId) return;
                 retryFailedData = data.failed_tracks || [];
@@ -499,7 +505,7 @@
                 ));
                 renderRetryList(data);
             } catch (e) {
-                subtitle.textContent = 'Failed to load failed tracks.';
+                subtitle.textContent = 'Could not load the failed tracks. ' + e.message;
             }
         }
 
@@ -521,7 +527,7 @@
                 const name = (track.track_num ? track.track_num + '. ' : '') + (track.title || 'Untitled');
                 const head = el('div', 'retry-head bidi', name);
                 item.appendChild(head);
-                if (track.reason) item.appendChild(el('div', 'retry-reason', track.reason));
+                if (track.reason) item.insertAdjacentHTML('beforeend', ErrorHelp.html(track.reason));
 
                 const searchRow = el('div', 'ui-input-row');
                 const searchLabel = el('label', 'sr-only', 'Search YouTube for ' + (track.title || 'this track'));
@@ -579,7 +585,7 @@
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ query: q }),
                 });
-                if (!res.ok) throw new Error('Server returned ' + res.status);
+                if (!res.ok) throw new Error('The app answered with error ' + res.status);
                 const data = await res.json();
                 const items = data.results || [];
                 if (!items.length) {
@@ -734,12 +740,6 @@
         function parsePercent(value) {
             const n = parseFloat(String(value || '').replace(/[^\d.]/g, ''));
             return isFinite(n) ? Math.max(0, Math.min(100, n)) : null;
-        }
-
-        function cleanSpeed(value) {
-            const s = String(value || '').trim();
-            if (!s || /^n\/?a$/i.test(s) || /unknown/i.test(s)) return '';
-            return s.replace(/([\d.])([KMG]i?B\/s)/, '$1 $2');
         }
 
         function showCurrentIdle(container) {
@@ -907,7 +907,7 @@
                 var now = Date.now();
                 if (pct !== null && (!r.etaBase || pct < r.etaBase.p)) r.etaBase = { t: now, p: pct };
                 if (pct !== null) parts.push(Math.round(pct) + '%');
-                r.speedText = cleanSpeed(track.progress_speed);
+                r.speedText = UI.formatSpeed(track.progress_speed);
                 if (r.speedText) parts.push(r.speedText);
                 if (pct !== null && r.etaBase) {
                     var elapsed = (now - r.etaBase.t) / 1000;
@@ -920,7 +920,7 @@
                 if (!parts.length) parts.push(TRACK_STATES.downloading.label);
             } else {
                 r.etaBase = null;
-                if (state === 'failed') parts.push(track.error_message || 'Failed');
+                if (state === 'failed') parts.push(ErrorHelp.title(track.error_message));
                 else if (state !== 'done') parts.push(TRACK_STATES[state].label);
             }
             r.status.textContent = parts.join(' · ');
@@ -1036,7 +1036,7 @@
             }
             var canSkip = activeIndex !== null && SKIPPABLE_TRACK_STATUSES.indexOf(tracks[activeIndex].status) !== -1;
             if (v.skipBtn.getAttribute('aria-busy') !== 'true') v.skipBtn.disabled = !canSkip;
-            v.skipBtn.setAttribute('aria-label', canSkip ? 'Skip current track: ' + (tracks[activeIndex].track_title || '') : 'Skip track');
+            v.skipBtn.setAttribute('aria-label', canSkip ? 'Skip track: ' + (tracks[activeIndex].track_title || '') : 'Skip track');
         }
 
         // The stream sends the queue only when it changed; keep the last one
@@ -1223,12 +1223,12 @@
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ queue: newQueue.map(function (q) { return q.id; }) })
                 });
-                if (!res.ok) throw new Error('Server returned ' + res.status);
+                if (!res.ok) throw new Error('The app answered with error ' + res.status);
                 reorderHoldUntil = Date.now() + 1500;
                 UI.refreshNav();
             } catch (e) {
                 lastQueueSig = null;
-                UI.toast('Could not save the new queue order', { type: 'error' });
+                UI.toast('Could not save the new queue order. ' + e.message, { type: 'error' });
             } finally {
                 reorderPending -= 1;
             }
@@ -1457,12 +1457,12 @@
             try {
                 await UI.guard(btn, async function () {
                     const r = await fetch('/api/banned-urls/' + banId, { method: 'DELETE' });
-                    if (!r.ok) throw new Error('Server returned ' + r.status);
+                    if (!r.ok) throw new Error('The app answered with error ' + r.status);
                 });
                 UI.toast('URL unbanned', { type: 'success' });
                 renderTrackGrid(grid, albumId);
             } catch (e) {
-                UI.toast('Failed to unban URL', { type: 'error' });
+                UI.toast('Could not unban the URL. ' + e.message, { type: 'error' });
             }
         }
 
@@ -1477,7 +1477,7 @@
                     fetch('/api/download/history/' + albumId + '/tracks'),
                     bannedPromise || fetchBannedUrls(),
                 ]);
-                if (!resp.ok) throw new Error('Server returned ' + resp.status);
+                if (!resp.ok) throw new Error('The app answered with error ' + resp.status);
                 var tracks = await resp.json();
                 grid.removeAttribute('aria-busy');
                 var cached = albumFormats[albumId];
@@ -1496,7 +1496,7 @@
 
                 var byTrack = {};
                 for (var i = 0; i < tracks.length; i++) {
-                    var key = tracks[i].track_title;
+                    var key = tracks[i].track_number + '||' + tracks[i].track_title;
                     if (!byTrack[key]) byTrack[key] = [];
                     byTrack[key].push(tracks[i]);
                 }
@@ -1549,10 +1549,11 @@
                     }
                     tr.appendChild(titleCell);
 
-                    var ytCell = td('YouTube source');
+                    var ytCell = td(isFailed ? 'Why it failed' : 'YouTube source');
                     if (isFailed) {
                         ytCell.classList.add('cell-reason');
-                        ytCell.appendChild(el('span', 't-reason', t.error_message || 'Failed'));
+                        ytCell.colSpan = 5;
+                        ytCell.insertAdjacentHTML('beforeend', ErrorHelp.html(t.error_message));
                     } else if (t.youtube_url) {
                         var safeUrl = sanitizeUrl(t.youtube_url);
                         if (safeUrl) {
@@ -1570,36 +1571,38 @@
                     }
                     tr.appendChild(ytCell);
 
-                    var fmtCell = td('Format');
-                    if (!isFailed && !t.deleted && t.source_format) {
-                        var qual = el('span', 'ui-badge ui-badge-outline', t.source_format);
-                        qual.title = 'Downloaded source stream quality';
-                        fmtCell.appendChild(qual);
-                    } else {
-                        fmtCell.appendChild(el('span', 't-3', '—'));
-                    }
-                    tr.appendChild(fmtCell);
+                    if (!isFailed) {
+                        var fmtCell = td('Format');
+                        if (!t.deleted && t.source_format) {
+                            var qual = el('span', 'ui-badge ui-badge-outline', t.source_format);
+                            qual.title = 'Downloaded source stream quality';
+                            fmtCell.appendChild(qual);
+                        } else {
+                            fmtCell.appendChild(el('span', 't-3', '—'));
+                        }
+                        tr.appendChild(fmtCell);
 
-                    var scoreCell = td('Score', 'num');
-                    if (isFailed || !t.match_score) {
-                        scoreCell.appendChild(el('span', 't-3', '—'));
-                    } else {
-                        scoreCell.appendChild(el('span', 't-success', t.match_score.toFixed(2)));
-                    }
-                    tr.appendChild(scoreCell);
+                        var scoreCell = td('Score', 'num');
+                        if (!t.match_score) {
+                            scoreCell.appendChild(el('span', 't-3', '—'));
+                        } else {
+                            scoreCell.appendChild(el('span', 't-success', t.match_score.toFixed(2)));
+                        }
+                        tr.appendChild(scoreCell);
 
-                    var acCell = td('AcoustID', 'num');
-                    if (isFailed || !t.acoustid_score) {
-                        acCell.appendChild(el('span', 't-3', '—'));
-                    } else {
-                        var ac = el('span', t.acoustid_score >= 0.85 ? 't-success' : 't-warning', t.acoustid_score.toFixed(2));
-                        if (t.acoustid_recording_title) ac.title = t.acoustid_recording_title + ' (' + t.acoustid_recording_id + ')';
-                        acCell.appendChild(ac);
-                    }
-                    tr.appendChild(acCell);
+                        var acCell = td('AcoustID', 'num');
+                        if (!t.acoustid_score) {
+                            acCell.appendChild(el('span', 't-3', '—'));
+                        } else {
+                            var ac = el('span', t.acoustid_score >= 0.85 ? 't-success' : 't-warning', t.acoustid_score.toFixed(2));
+                            if (t.acoustid_recording_title) ac.title = t.acoustid_recording_title + ' (' + t.acoustid_recording_id + ')';
+                            acCell.appendChild(ac);
+                        }
+                        tr.appendChild(acCell);
 
-                    var durCell = td('Duration', 'num t-3 cell-nowrap', (isFailed || !t.duration_seconds) ? '—' : formatClock(t.duration_seconds));
-                    tr.appendChild(durCell);
+                        var durCell = td('Duration', 'num t-3 cell-nowrap', (!t.duration_seconds) ? '—' : formatClock(t.duration_seconds));
+                        tr.appendChild(durCell);
+                    }
 
                     var when = new Date(t.timestamp * 1000);
                     var timeCell = td('Downloaded', 't-3 cell-nowrap');
@@ -1657,7 +1660,7 @@
             } catch (e) {
                 console.error('Failed to load tracks for album ' + albumId, e);
                 grid.removeAttribute('aria-busy');
-                detailNote(grid, 'Failed to load tracks: ' + e.message, true);
+                detailNote(grid, 'Could not load the tracks. ' + e.message, true);
             }
         }
 
@@ -1751,7 +1754,7 @@
         function fetchQueueTracks(albumId) {
             fetch('/api/download/queue/' + albumId + '/tracks')
                 .then(function (r) {
-                    if (!r.ok) throw new Error('Server returned ' + r.status);
+                    if (!r.ok) throw new Error('The app answered with error ' + r.status);
                     return r.json();
                 })
                 .then(function (tracks) {
@@ -1938,7 +1941,7 @@
             let data;
             try {
                 const res = await fetch(url);
-                if (!res.ok) throw new Error('Server returned ' + res.status);
+                if (!res.ok) throw new Error('The app answered with error ' + res.status);
                 data = await res.json();
             } catch (e) {
                 if (seq !== historyLoadSeq) return;
@@ -2026,14 +2029,14 @@
             try {
                 await UI.guard(btn, async function () {
                     const res = await fetch('/api/download/history/clear', { method: 'POST' });
-                    if (!res.ok) throw new Error('Server returned ' + res.status);
+                    if (!res.ok) throw new Error('The app answered with error ' + res.status);
                 }, 'Clearing…');
                 lastHistorySig = null;
                 await updateHistory();
                 UI.toast('Download history cleared', { type: 'success' });
             } catch (e) {
                 console.error('Error clearing history:', e);
-                UI.toast('Failed to clear history', { type: 'error' });
+                UI.toast('Could not clear the history. ' + e.message, { type: 'error' });
             }
         }
 
@@ -2041,6 +2044,9 @@
         function renderQueueEta(data) {
             var box = document.getElementById('queueEta');
             var d = window.QueueEta ? QueueEta.describe(data) : null;
+            var paused = !!(data && data.held && data.held.paused);
+            var pauseBtn = document.getElementById('pauseQueueBtn');
+            if (data && pauseBtn.getAttribute('aria-busy') !== 'true' && String(paused) !== pauseBtn.getAttribute('aria-pressed')) renderQueuePaused(paused);
             box.hidden = !d;
             if (!d) return;
             box.className = 'ui-callout ui-callout-' + d.tone;
@@ -2081,7 +2087,7 @@
                 refreshQueueEta();
                 UI.toast(data.paused ? 'Queue paused' : 'Queue resumed', { type: 'success' });
             } catch (e) {
-                UI.toast('Failed to change the queue state', { type: 'error' });
+                UI.toast('Could not pause or resume the queue. ' + e.message, { type: 'error' });
             }
         }
 
@@ -2098,7 +2104,7 @@
             try {
                 await UI.guard(btn, async function () {
                     const res = await fetch('/api/download/queue/clear', { method: 'POST' });
-                    if (!res.ok) throw new Error('Server returned ' + res.status);
+                    if (!res.ok) throw new Error('The app answered with error ' + res.status);
                 }, 'Clearing…');
                 currentQueue = [];
                 renderQueue(currentQueue);
@@ -2106,7 +2112,7 @@
                 UI.toast('Queue cleared', { type: 'success' });
                 document.getElementById('queueHeading').focus();
             } catch (e) {
-                UI.toast('Failed to clear the queue', { type: 'error' });
+                UI.toast('Could not clear the queue. ' + e.message, { type: 'error' });
             }
         }
 
@@ -2115,7 +2121,7 @@
             try {
                 await UI.guard(btn, async function () {
                     const res = await fetch('/api/download/queue/' + id, { method: 'DELETE' });
-                    if (!res.ok) throw new Error('Server returned ' + res.status);
+                    if (!res.ok) throw new Error('The app answered with error ' + res.status);
                 });
             } catch (e) {
                 UI.toast('Could not remove ' + name + ' from the queue', { type: 'error' });
@@ -2158,7 +2164,7 @@
                     if (!res.ok) {
                         let data = {};
                         try { data = await res.json(); } catch (_) {}
-                        throw new Error(data.message || data.error || 'Server returned ' + res.status);
+                        throw new Error(data.message || data.error || 'The app answered with error ' + res.status);
                     }
                 }, 'Stopping…');
                 UI.refreshNav();
@@ -2179,7 +2185,7 @@
                     if (!res.ok) {
                         let data = {};
                         try { data = await res.json(); } catch (_) {}
-                        throw new Error(data.error || data.message || 'Server returned ' + res.status);
+                        throw new Error(data.error || data.message || 'The app answered with error ' + res.status);
                     }
                 });
                 announce('Skipping track ' + (trackIndex + 1));
@@ -2221,11 +2227,11 @@
                         headers: { 'Content-Type': 'application/json' },
                         body: JSON.stringify({ ban_url: banUrl }),
                     });
-                    if (!resp.ok) throw new Error('Server returned ' + resp.status);
+                    if (!resp.ok) throw new Error('The app answered with error ' + resp.status);
                 }, 'Deleting…');
             } catch (e) {
                 console.error('Delete track error:', e);
-                UI.toast('Failed to delete track', { type: 'error' });
+                UI.toast('Could not delete the track. ' + e.message, { type: 'error' });
                 return;
             }
             UI.closeModal('deleteTrackModal');

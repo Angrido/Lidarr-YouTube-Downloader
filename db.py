@@ -227,6 +227,12 @@ class _Connection(sqlite3.Connection):
         finally:
             self._end()
 
+    def __exit__(self, *exc):
+        try:
+            return super().__exit__(*exc)
+        finally:
+            self._end()
+
     def close(self):
         with _open_writes_lock:
             _open_writes.pop(id(self), None)

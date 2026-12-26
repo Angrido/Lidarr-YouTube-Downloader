@@ -1,5 +1,6 @@
 """Shared utility functions for Lidarr YouTube Downloader."""
 
+import json
 import logging
 import os
 import re
@@ -10,12 +11,18 @@ import traceback
 import urllib.parse
 from datetime import datetime
 
+import requests
 from flask import request
 
 logger = logging.getLogger(__name__)
 
 
 _MAX_FILENAME_BYTES = 200
+IMAGE_MAX_REDIRECTS = 3
+IMAGE_MAX_BYTES = 8 * 1024 * 1024
+_IMAGE_TYPES = frozenset({
+    "image/jpeg", "image/png", "image/webp", "image/gif", "image/avif",
+})
 
 _VIDEO_ID_IN_URL_RE = re.compile(
     r"(?:[?&]v=|youtu\.be/|/shorts/|/embed/)([0-9A-Za-z_-]{11})(?![0-9A-Za-z_-])"
@@ -50,6 +57,14 @@ def sanitize_filename(name):
     return name
 
 
+def artist_folder_name(artist):
+    """Folder Lidarr uses for the artist (basename of its path), else the name."""
+    path = (artist.get("path") or "").rstrip("/\\")
+    return sanitize_filename(
+        re.split(r"[/\\]", path)[-1] or artist.get("artistName") or "Unknown"
+    )
+
+
 def format_bytes(size_bytes):
     """Format byte count as a human-readable string (B, KB, MB, GB, TB)."""
     if size_bytes <= 0:
@@ -74,13 +89,17 @@ def check_rate_limit(key, store, window=2, max_requests=5):
         True if the request is allowed, False if rate-limited.
     """
     now = time.time()
-    if key not in store:
-        store[key] = []
-    store[key] = [t for t in store[key] if now - t < window]
-    if len(store[key]) >= max_requests:
-        return False
-    store[key].append(now)
-    return True
+    with _rate_limit_lock:
+        if len(store) > _RATE_LIMIT_MAX_KEYS:
+            for stale in [k for k, seen in store.items() if now - seen[-1] >= 60]:
+                del store[stale]
+        recent = [t for t in store.get(key, ()) if now - t < window]
+        allowed = len(recent) < max_requests
+        if allowed:
+            recent.append(now)
+        if recent:
+            store[key] = recent
+        return allowed
 
 
 def get_umask():
@@ -226,6 +245,8 @@ DOWNLOAD_DIR = os.getenv("DOWNLOAD_PATH", "")
 
 
 rate_limit_store = {}
+_rate_limit_lock = threading.Lock()
+_RATE_LIMIT_MAX_KEYS = 500
 
 
 class InvalidRequestBody(ValueError):
@@ -238,6 +259,10 @@ def _json_object():
         return {}
     if not isinstance(data, dict):
         raise InvalidRequestBody("Request body must be a JSON object")
+    try:
+        json.dumps(data, ensure_ascii=False).encode()
+    except UnicodeEncodeError:
+        raise InvalidRequestBody("Request body has invalid characters") from None
     return data
 
 
@@ -347,13 +372,29 @@ def host_is_allowed(host_header, allowed):
     return False
 
 
+_AMBIGUOUS_URL_CHARS = re.compile(r"[\\\s\x00-\x1f\x7f]")
+
+
+def url_hostname(url):
+    if not isinstance(url, str) or _AMBIGUOUS_URL_CHARS.search(url):
+        return ""
+    try:
+        parsed = urllib.parse.urlsplit(url)
+        hostname = parsed.hostname or ""
+    except ValueError:
+        return ""
+    if "@" in parsed.netloc:
+        return ""
+    return hostname.lower()
+
+
 def _is_safe_stream_url(stream_url):
     if not isinstance(stream_url, str) or not stream_url:
         return False
     parsed = urllib.parse.urlparse(stream_url)
     if parsed.scheme not in ("http", "https"):
         return False
-    hostname = parsed.hostname or ""
+    hostname = url_hostname(stream_url)
     safe_domains = (
         ".googlevideo.com",
         ".youtube.com",
@@ -368,12 +409,65 @@ def _is_safe_stream_url(stream_url):
     )
 
 
+class ImageFetchError(Exception):
+    def __init__(self, message, status=502):
+        super().__init__(message)
+        self.status = status
+
+
+def _read_capped(resp, limit):
+    chunks = []
+    size = 0
+    for chunk in resp.iter_content(chunk_size=65536):
+        size += len(chunk)
+        if size > limit:
+            resp.close()
+            return None
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
+def fetch_image(url, is_allowed, timeout=10):
+    """Bytes and MIME type of a raster image, every redirect checked with ``is_allowed``."""
+    for _ in range(IMAGE_MAX_REDIRECTS + 1):
+        if not is_allowed(url):
+            raise ImageFetchError("Invalid thumbnail URL", 400)
+        resp = requests.get(
+            url,
+            timeout=timeout,
+            stream=True,
+            allow_redirects=False,
+            headers={
+                "User-Agent": (
+                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                    "AppleWebKit/537.36 (KHTML, like Gecko) "
+                    "Chrome/120.0.0.0 Safari/537.36"
+                ),
+                "Referer": "https://music.youtube.com/",
+                "Accept": "image/webp,image/apng,image/*,*/*;q=0.8",
+            },
+        )
+        if not resp.is_redirect:
+            break
+        url = urllib.parse.urljoin(url, resp.headers.get("Location", ""))
+        resp.close()
+    mime = resp.headers.get("Content-Type", "image/jpeg").split(";")[0].strip().lower()
+    if resp.status_code != 200 or mime not in _IMAGE_TYPES:
+        resp.close()
+        raise ImageFetchError(f"HTTP {resp.status_code} ({mime[:40]})")
+    body = _read_capped(resp, IMAGE_MAX_BYTES)
+    if body is None:
+        raise ImageFetchError("Image too large")
+    if not body:
+        raise ImageFetchError("Empty image")
+    return body, mime
+
+
 def _validate_youtube_url(youtube_url):
     if not youtube_url.startswith("http"):
         if not re.match(r"^[a-zA-Z0-9_-]{11}$", youtube_url):
             return None
         return f"https://www.youtube.com/watch?v={youtube_url}"  # nosemgrep
-    parsed = urllib.parse.urlparse(youtube_url)
     allowed_hosts = {
         "youtube.com",
         "www.youtube.com",
@@ -382,7 +476,7 @@ def _validate_youtube_url(youtube_url):
         "www.youtu.be",
         "music.youtube.com",
     }
-    if parsed.hostname not in allowed_hosts:
+    if url_hostname(youtube_url) not in allowed_hosts:
         return None
     return youtube_url
 

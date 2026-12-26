@@ -47,6 +47,7 @@ from flask import Blueprint, Response, jsonify, request
 import dedupe
 import models
 from config import load_config, retry_cooldown_seconds
+from downloader import _fold
 
 logger = logging.getLogger(__name__)
 
@@ -307,7 +308,7 @@ def _safe_rmtree(path):
     try:
         real = os.path.realpath(path)
         base = os.path.realpath(DOWNLOAD_DIR) if DOWNLOAD_DIR else ""
-        if base and (real == base or real.startswith(base + os.sep)):
+        if base and real.startswith(base + os.sep):
             shutil.rmtree(real, ignore_errors=True)
     except OSError:
         logger.warning("Failed to remove %s", path, exc_info=True)
@@ -386,7 +387,9 @@ def run_album_job(album_id, force=False, state=None):
         )
         mark_failed(album_id, str(exc))
         return
-    if result.get("stopped"):
+    if result.get("stopped") and processing.consume_stall_stop(album_id):
+        mark_failed(album_id, "No download progress")
+    elif result.get("stopped"):
         # The engine reports a user stop (any stage) on every exit path;
         # drop the job — a 'Failed' slot would be blocklisted by Lidarr.
         _drop_job(album_id)
@@ -506,7 +509,8 @@ def _maybe_refresh_library(cfg=None):
 
 
 def _norm(text):
-    return re.sub(r"[^a-z0-9]+", " ", (text or "").lower()).strip()
+    folded = _fold(text)
+    return re.sub(r"[\W_]+", " ", folded).strip() or folded.strip()
 
 
 def _active_album_ids():
@@ -579,14 +583,14 @@ def _match_album(artist, album, excluded=None):
         if n_artist:
             if r_artist == n_artist:
                 score += 2
-            elif n_artist in r_artist or r_artist in n_artist:
+            elif r_artist and (n_artist in r_artist or r_artist in n_artist):
                 score += 1
             else:
                 continue
         if n_album:
             if r_album == n_album:
                 score += 2
-            elif n_album in r_album or r_album in n_album:
+            elif r_album and (n_album in r_album or r_album in n_album):
                 score += 1
             else:
                 continue
@@ -1088,7 +1092,7 @@ def _sab_addfile(cfg=None):
         return _sab_error("Could not parse album id from NZB")
     if _grab_blocked(album_id, cfg):
         return _sab_error(
-            "Album attempted recently; skipping to avoid a retry loop"
+            "Album excluded or attempted recently; not downloading it"
         )
     nzo_id = register_grab(album_id, _grab_name(album_id, cfg), category)
     return jsonify({"status": True, "nzo_ids": [nzo_id]})
@@ -1108,7 +1112,7 @@ def _sab_addurl(cfg=None):
     album_id = int(m.group(1))
     if _grab_blocked(album_id, cfg):
         return _sab_error(
-            "Album attempted recently; skipping to avoid a retry loop"
+            "Album excluded or attempted recently; not downloading it"
         )
     nzo_id = register_grab(album_id, _grab_name(album_id, cfg), category)
     return jsonify({"status": True, "nzo_ids": [nzo_id]})
@@ -1147,13 +1151,15 @@ def _failed_client_album_ids_since(since_timestamp):
 
 
 def _grab_blocked(album_id, cfg=None):
-    """True if a grab should be refused: the album's client job failed
-    within the cooldown and there's no active in-flight job (register_grab
-    is idempotent for active albums)."""
+    """True if a grab should be refused: the album is excluded, or its client
+    job failed within the cooldown, and there's no active in-flight job
+    (register_grab is idempotent for active albums)."""
     album_id = int(album_id)
     if is_client_album(album_id):
         return False
-    return album_id in _recently_failed_client_ids(cfg)
+    return models.is_album_excluded(album_id) or (
+        album_id in _recently_failed_client_ids(cfg)
+    )
 
 
 def _grab_name(album_id, cfg=None):

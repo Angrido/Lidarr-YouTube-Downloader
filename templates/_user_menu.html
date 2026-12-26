@@ -1,0 +1,21 @@
+{% if AUTH_USER %}
+<div class="app-user" data-user-menu>
+    <button type="button" class="app-user-btn" aria-expanded="false" aria-controls="{{ menu_id }}" title="Signed in as {{ AUTH_USER }}">
+        <span class="sr-only">Account menu, signed in as {{ AUTH_USER }}</span>
+        <span class="app-user-avatar" aria-hidden="true">{{ AUTH_USER[:1]|upper }}</span>
+        <span class="app-user-name" aria-hidden="true">{{ AUTH_USER }}</span>
+        <svg class="ico app-user-chevron" aria-hidden="true"><use href="/static/icons.svg#i-chevron-up"></use></svg>
+    </button>
+    <div class="ui-menu app-user-menu" id="{{ menu_id }}" tabindex="-1" hidden>
+        <p class="app-user-menu-head"><span>Signed in as</span><strong>{{ AUTH_USER }}</strong></p>
+        <a class="ui-menu-item" href="/settings#sec-security">
+            <svg class="ico" aria-hidden="true"><use href="/static/icons.svg#i-shield"></use></svg>
+            <span>Login and API key</span>
+        </a>
+        <button type="button" class="ui-menu-item ui-menu-item-danger" data-sign-out>
+            <svg class="ico" aria-hidden="true"><use href="/static/icons.svg#i-power"></use></svg>
+            <span>Sign out</span>
+        </button>
+    </div>
+</div>
+{% endif %}
